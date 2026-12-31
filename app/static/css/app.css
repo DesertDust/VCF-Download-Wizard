@@ -1,5 +1,6 @@
 /* VCF Download Wizzard - ICTBIT brand theme
    Palette taken from ictbit.com: #1C1C1C (ink), #8576FF (violet), #7BC9FF (sky), #8C62FF / #5636D1 (accents) */
+[hidden] { display: none !important; }
 :root {
   --ink: #1c1c1c;
   --ink-2: #242424;
