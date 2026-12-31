@@ -33,8 +33,8 @@ def test_binaries_list_builds_filters_in_order():
 def test_secret_value_goes_to_file_not_argv():
     built = build_command(get_command("binaries list"), {
         "depot-download-activation-code-file": "ABC-SECRET-123", "sku": "VCF",
-    }, secret_dir="/home/u/.vcf-wizzard/jobs/j1/secrets")
-    path = "/home/u/.vcf-wizzard/jobs/j1/secrets/depot-download-activation-code-file.txt"
+    }, secret_dir="/home/u/.vcf-wizard/jobs/j1/secrets")
+    path = "/home/u/.vcf-wizard/jobs/j1/secrets/depot-download-activation-code-file.txt"
     assert "ABC-SECRET-123" not in " ".join(built.argv)
     assert built.argv[built.argv.index("--depot-download-activation-code-file") + 1] == path
     assert built.secret_files == {path: "ABC-SECRET-123\n"}

@@ -1,9 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: vcf-download-wizzard
+namespace: vcf-download-wizard
 labels:
   - pairs:
-      app.kubernetes.io/part-of: vcf-download-wizzard
+      app.kubernetes.io/part-of: vcf-download-wizard
       app.kubernetes.io/managed-by: kustomize
 resources:
   - namespace.yaml
@@ -14,5 +14,5 @@ resources:
   - ingress.yaml
   - networkpolicy.yaml
 images:
-  - name: localhost:32000/vcf-download-wizzard
+  - name: localhost:32000/vcf-download-wizard
     newTag: latest

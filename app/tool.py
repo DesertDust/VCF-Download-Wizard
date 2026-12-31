@@ -31,14 +31,14 @@ class ToolInfo:
 
 
 JOB_SCRIPT = """#!/bin/bash
-# VCF Download Wizzard job wrapper (secrets are removed when the job ends)
+# VCF Download Wizard job wrapper (secrets are removed when the job ends)
 set -u
 JOB={job}
 echo $$ > "$JOB/pid"
 CHILD=""
 finish() {{ rm -rf "$JOB/secrets"; }}
 on_term() {{
-  echo "[VCF Download Wizzard] job cancelled by user" >> "$JOB/output.log"
+  echo "[VCF Download Wizard] job cancelled by user" >> "$JOB/output.log"
   [ -n "$CHILD" ] && kill -TERM "$CHILD" 2>/dev/null
   echo cancelled > "$JOB/state"; echo 143 > "$JOB/exit_code"; exit 143
 }}
@@ -58,13 +58,22 @@ date -u +%Y-%m-%dT%H:%M:%SZ > "$JOB/finished"
 class ToolService:
     def __init__(self, remote, workdir: str | None = None):
         self.remote = remote
-        self.workdir = workdir or f"{remote.home.rstrip('/')}/.vcf-wizzard"
+        self.workdir = workdir or f"{remote.home.rstrip('/')}/.vcf-wizard"
         self.info: ToolInfo | None = None
         self._help_cache: dict[str, dict] = {}
         # CEIP: the real tool asks "Do you want to enable CEIP(Y/N)?" on first use and crashes with
         # NoSuchElementException when stdin is closed. We make sure a decision is persisted before every run.
         self.ceip_choice: str | None = None
         self._ceip_ok_for: str | None = None
+
+    def migrate_workdir(self) -> None:
+        """Releases before 1.2.0 used ~/.vcf-wizzard (misspelled). Move it once and leave a symlink, so absolute
+        paths inside jobs that are still running keep working. Never touches an existing new workdir."""
+        old = self.workdir[: -len(".vcf-wizard")] + ".vcf-wizzard" if self.workdir.endswith("/.vcf-wizard") else None
+        if not old:
+            return
+        self.remote.run(f"if [ -d {q(old)} ] && [ ! -L {q(old)} ] && [ ! -e {q(self.workdir)} ]; then "
+                        f"mv {q(old)} {q(self.workdir)} && ln -s .vcf-wizard {q(old)}; fi", timeout=30)
 
     def ensure_ceip(self) -> None:
         """Persist a CEIP decision in <root>/conf/telemetry/telemetry.flag if the tool has none yet.

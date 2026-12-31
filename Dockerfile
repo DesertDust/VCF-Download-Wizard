@@ -1,11 +1,11 @@
-# VCF Download Wizzard - (c) ICTBIT. Proprietary.
+# VCF Download Wizard - (c) ICTBIT. Proprietary.
 FROM python:3.12-slim AS build
 WORKDIR /build
 COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 FROM python:3.12-slim
-LABEL org.opencontainers.image.title="VCF Download Wizzard" \
+LABEL org.opencontainers.image.title="VCF Download Wizard" \
       org.opencontainers.image.vendor="ICTBIT" \
       org.opencontainers.image.url="https://www.ictbit.com" \
       org.opencontainers.image.licenses="LicenseRef-ICTBIT-Proprietary" \

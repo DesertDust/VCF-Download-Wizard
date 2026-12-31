@@ -42,12 +42,12 @@ def test_validation(field, value):
 
 
 def test_script_is_valid_bash_and_keeps_password_out(tmp_path):
-    script = render_setup_script(cfg(), secret_dir="/home/ubuntu/.vcf-wizzard/tmp/abc")
+    script = render_setup_script(cfg(), secret_dir="/home/ubuntu/.vcf-wizard/tmp/abc")
     p = tmp_path / "s.sh"
     p.write_text(script)
     subprocess.run(["bash", "-n", str(p)], check=True)
     assert "openssl passwd -6 -stdin" in script
-    assert "/home/ubuntu/.vcf-wizzard/tmp/abc/basic-auth-password" in script
+    assert "/home/ubuntu/.vcf-wizard/tmp/abc/basic-auth-password" in script
     assert "subjectAltName" in script and "IP:10.60.7.247" in script and "DNS:depot.lab.local" in script
     assert "nginx -t" in script
 

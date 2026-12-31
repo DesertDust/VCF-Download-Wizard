@@ -1,4 +1,4 @@
-"""VCF Download Wizzard - FastAPI application.
+"""VCF Download Wizard - FastAPI application.
 
 Copyright (c) ICTBIT. All rights reserved. Proprietary - see LICENSE.
 """
@@ -30,7 +30,7 @@ from .vcfdt.builder import BuildError, build_command, build_raw
 from .vcfdt.catalog import CATALOG, catalog_dict
 from .vcfdt.parsers import explain, strip_ansi
 
-APP_NAME = "VCF Download Wizzard"
+APP_NAME = "VCF Download Wizard"
 COOKIE = "vcfw_sid"
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger("vcfw")
@@ -162,13 +162,20 @@ def _default_factory(**kw):
     return SSHRemote(**kw)
 
 
+def _default_data_dir() -> str:
+    """~/.vcf-wizard-data; keeps using the pre-1.2 misspelled ~/.vcf-wizzard-data if only that exists."""
+    new = os.path.join(os.path.expanduser("~"), ".vcf-wizard-data")
+    old = os.path.join(os.path.expanduser("~"), ".vcf-wizzard-data")
+    return old if os.path.isdir(old) and not os.path.exists(new) else new
+
+
 def create_app(remote_factory: Callable | None = None, scan: Callable | None = None,
                idle_timeout: float | None = None, data_dir: str | None = None) -> FastAPI:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     store = SessionStore(idle_timeout=idle_timeout or float(os.environ.get("SESSION_IDLE_SECONDS", "1800")))
     profiles = ProfileStore(data_dir or os.environ.get("DATA_DIR")
-                            or os.path.join(os.path.expanduser("~"), ".vcf-wizzard-data"))
+                            or _default_data_dir())
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -186,7 +193,7 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
     @app.middleware("http")
     async def security(request: Request, call_next):
         if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("x-wizzard") != "1":
+            if request.headers.get("x-wizard") != "1":
                 return JSONResponse({"detail": "missing anti-CSRF header"}, status_code=403)
         resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -234,7 +241,7 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         s.settings = dict((p or {}).get("settings") or {})
         if s.settings:
             return
-        # one-time migration from the old per-VM ~/.vcf-wizzard/settings.json
+        # one-time migration from the old per-VM ~/.vcf-wizard/settings.json
         raw = s.remote.read_bytes(f"{s.tool.workdir}/settings.json")
         try:
             data = json.loads(raw or b"{}")
@@ -355,6 +362,10 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
                          password=body.password, private_key=body.private_key,
                          key_passphrase=body.key_passphrase, expected_fingerprint=body.fingerprint)
         tool = ToolService(remote)
+        try:
+            tool.migrate_workdir()
+        except Exception:                       # never block a login on housekeeping
+            log.warning("workdir migration failed on %s", body.host, exc_info=True)
         s = store.create(remote, tool, body.host.strip(), body.username.strip())
         if body.use_password_for_sudo and body.password:
             s.sudo_password = body.password

@@ -1,4 +1,4 @@
-/* VCF Download Wizzard - front-end (c) ICTBIT. Proprietary.
+/* VCF Download Wizard - front-end (c) ICTBIT. Proprietary.
    Start: pick a task (Download / Export as zip / Set up repository) -> pick a server -> task steps.
    Expert tools live behind one menu. Vanilla JS, no external dependencies, DOM built with createElement only. */
 "use strict";
@@ -34,7 +34,7 @@ Element.prototype.append = function (...nodes) { return _append.apply(this, node
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
 async function api(method, path, body, opts = {}) {
-  const init = { method, headers: { "X-Wizzard": "1" }, credentials: "same-origin" };
+  const init = { method, headers: { "X-Wizard": "1" }, credentials: "same-origin" };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
   const r = await fetch(path, init);
@@ -437,7 +437,7 @@ async function viewTool() {
     up.addEventListener("click", () => {
       if (!file.files[0]) return toast("Choose the vcf-download-tool .tar.gz first", true);
       const fd = new FormData(); fd.append("dest", dest.value); fd.append("file", file.files[0]);
-      const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/tool/upload"); xhr.setRequestHeader("X-Wizzard", "1");
+      const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/tool/upload"); xhr.setRequestHeader("X-Wizard", "1");
       prog.hidden = false; up.disabled = true;
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) prog.firstChild.style.width = (100 * e.loaded / e.total) + "%"; };
       xhr.onload = async () => {
@@ -950,7 +950,7 @@ async function viewSource() {
         if (!f) return toast("Choose the .zip first", true);
         const xhr = new XMLHttpRequest();
         xhr.open("PUT", `/api/fs/upload-raw?dir=${encodeURIComponent(dir.value.trim())}&name=${encodeURIComponent(f.name.replace(/[^A-Za-z0-9._-]/g, "_"))}`);
-        xhr.setRequestHeader("X-Wizzard", "1");
+        xhr.setRequestHeader("X-Wizard", "1");
         prog.hidden = false; up.disabled = true; const t0 = Date.now();
         xhr.upload.onprogress = (e) => { if (e.lengthComputable) { prog.firstChild.style.width = (100 * e.loaded / e.total) + "%";
           const rate = e.loaded / Math.max(1, (Date.now() - t0) / 1000); status.textContent = `${fmtBytes(e.loaded)} of ${fmtBytes(e.total)} · ${fmtBytes(rate)}/s`; } };

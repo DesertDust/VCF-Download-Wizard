@@ -71,7 +71,7 @@ def render_nginx_conf(c: DepotWebConfig) -> str:
     tls = c.mode != "http"
     auth = c.mode == "https-basic"
     lines = [
-        "# VCF offline depot - managed by VCF Download Wizzard (ICTBIT). Manual edits will be overwritten.",
+        "# VCF offline depot - managed by VCF Download Wizard (ICTBIT). Manual edits will be overwritten.",
     ]
     if auth:
         lines += [
@@ -143,7 +143,7 @@ chown root:"$WEBGROUP" {CONF_DIR}/htpasswd; chmod 0640 {CONF_DIR}/htpasswd"""
         auth_block = f"rm -f {CONF_DIR}/htpasswd"
     owner = q(c.owner) if c.owner else '"${SUDO_USER:-root}"'
     return f"""#!/bin/bash
-# VCF Download Wizzard - offline depot web server setup (ICTBIT)
+# VCF Download Wizard - offline depot web server setup (ICTBIT)
 set -euo pipefail
 log() {{ echo "[depot-setup] $*"; }}
 if command -v apt-get >/dev/null; then

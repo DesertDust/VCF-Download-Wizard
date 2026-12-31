@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: vcf-download-wizzard
+  name: vcf-download-wizard
   labels:
-    app.kubernetes.io/part-of: vcf-download-wizzard
+    app.kubernetes.io/part-of: vcf-download-wizard
     pod-security.kubernetes.io/enforce: restricted

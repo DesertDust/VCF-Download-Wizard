@@ -1,11 +1,11 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vcf-download-wizzard
+  name: vcf-download-wizard
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vcf-download-wizzard
+      app.kubernetes.io/name: vcf-download-wizard
   policyTypes: [Ingress, Egress]
   ingress:
     - from:

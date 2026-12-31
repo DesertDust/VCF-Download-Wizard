@@ -232,3 +232,26 @@ def test_existing_depot_id_is_read_not_regenerated(svc):
     assert again["created"] is False
     assert "regeneration" not in again["output"].lower()
     assert again["registration_url"].startswith("https://vcf.broadcom.com/")
+
+
+def test_old_misspelled_workdir_is_moved_and_linked(tmp_path):
+    home = tmp_path / "h"
+    old = home / ".vcf-wizzard" / "jobs" / "j1"
+    old.mkdir(parents=True)
+    (old / "job.json").write_text("{}")
+    svc = ToolService(LocalRemote(home=str(home)))
+    svc.migrate_workdir()
+    assert (home / ".vcf-wizard" / "jobs" / "j1" / "job.json").exists()
+    assert (home / ".vcf-wizzard").is_symlink()                      # absolute paths of running jobs keep working
+    assert (home / ".vcf-wizzard" / "jobs" / "j1" / "job.json").exists()
+    svc.migrate_workdir()                                             # idempotent
+    assert (home / ".vcf-wizard" / "jobs" / "j1").is_dir()
+
+
+def test_workdir_migration_never_overwrites_a_new_workdir(tmp_path):
+    home = tmp_path / "h"
+    (home / ".vcf-wizzard").mkdir(parents=True)
+    (home / ".vcf-wizard").mkdir()
+    (home / ".vcf-wizard" / "keep").write_text("x")
+    ToolService(LocalRemote(home=str(home))).migrate_workdir()
+    assert (home / ".vcf-wizard" / "keep").exists() and (home / ".vcf-wizzard").is_dir()

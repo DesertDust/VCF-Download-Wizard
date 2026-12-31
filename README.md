@@ -1,4 +1,4 @@
-# VCF Download Wizzard
+# VCF Download Wizard
 
 **by [ICTBIT](https://www.ictbit.com) — Proprietary software, all rights reserved (see `LICENSE`).**
 
@@ -8,7 +8,7 @@ lists available downloads, runs downloads as background jobs, and can publish th
 HTTPS offline depot for VCF.
 
 ```
- Browser ──HTTPS──▶ Ingress (MicroK8s) ──▶ VCF Download Wizzard pod ──SSH──▶ Depot VM
+ Browser ──HTTPS──▶ Ingress (MicroK8s) ──▶ VCF Download Wizard pod ──SSH──▶ Depot VM
                                             (FastAPI, in-memory sessions)     └─ vcf-download-tool
                                                                               └─ depot store (+ nginx)
 ```
@@ -64,7 +64,7 @@ live `--help` forms built from the tool on your VM, and the tool's log files (`l
 ./scripts/deploy.sh             # build → push to localhost:32000 → TLS secret → kustomize apply → smoke test
 ```
 
-Open **https://vcf-wizzard.local** (`deploy.sh` adds the `/etc/hosts` entry on this machine; on other
+Open **https://vcf-wizard.local** (`deploy.sh` adds the `/etc/hosts` entry on this machine; on other
 workstations, add a DNS record or hosts entry pointing to this machine's IP). The certificate is self-signed.
 Use `REGENERATE_CERT=1`, or drop your own `deploy/tls/tls.crt` and `tls.key` in place.
 

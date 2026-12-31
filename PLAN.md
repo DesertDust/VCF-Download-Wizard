@@ -1,11 +1,11 @@
-# VCF Download Wizzard — Delivery plan (ICTBIT)
+# VCF Download Wizard — Delivery plan (ICTBIT)
 
 Status legend: [x] done · [~] blocked on environment · [ ] open
 
 1. Repository and project hygiene
-   [x] Local git repository at /home/hermes/VCF-Download-Wizzard, committed in stages
+   [x] Local git repository at /home/hermes/VCF-Download-Wizard, committed in stages
    [x] Proprietary ICTBIT LICENSE, README, CHANGELOG, .gitignore (secrets/TLS excluded)
-   [x] Git push deploy key generated (~/.ssh/vcf_wizzard_deploy); repo configured to use it
+   [x] Git push deploy key generated (~/.ssh/vcf_wizard_deploy); repo configured to use it
    [ ] Remote URL (waiting for the repository to be created and the deploy key to be added)
 
 2. Architecture (cloud native)
@@ -39,4 +39,4 @@ Status legend: [x] done · [~] blocked on environment · [ ] open
 
 5. Deployment on this machine
    [~] MicroK8s + addons + docker (needs passwordless sudo for user hermes)
-   [~] Build, push, deploy, smoke test at https://vcf-wizzard.local
+   [~] Build, push, deploy, smoke test at https://vcf-wizard.local

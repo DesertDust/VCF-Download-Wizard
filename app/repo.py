@@ -118,7 +118,7 @@ try:
             k, v = line.rstrip().split("=", 1); osr[k] = v.strip('"')
 except OSError:
     pass
-manifest = {"tool": "VCF Download Wizzard (ICTBIT)", "source": src, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+manifest = {"tool": "VCF Download Wizard (ICTBIT)", "source": src, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "files": len(files), "bytes": total, "os_id": osr.get("ID"), "os_version": osr.get("VERSION_ID"),
             "apache_debs": [os.path.basename(p) for p in extra]}
 prog = Progress(total, len(files) + len(extra))
@@ -230,7 +230,7 @@ else
 fi
 '''
     return f"""#!/bin/bash
-# VCF Download Wizzard - export a depot folder as a zip (ICTBIT)
+# VCF Download Wizard - export a depot folder as a zip (ICTBIT)
 set -euo pipefail
 SRC={q(src)}
 OUT={q(out)}
@@ -268,7 +268,7 @@ def render_apache_conf(c: RepoConfig, log_dir: str = "/var/log/apache2") -> str:
     c.validate()
     root = c.web_root.rstrip("/")
     tls, auth, port = c.mode != "http", c.mode == "https-basic", c.effective_port
-    L = ["# VCF offline depot - managed by VCF Download Wizzard (ICTBIT). Manual edits will be overwritten."]
+    L = ["# VCF offline depot - managed by VCF Download Wizard (ICTBIT). Manual edits will be overwritten."]
     if port not in (80, 443):
         L.append(f"Listen {port}")
     L += [f"<VirtualHost *:{port}>", f"    ServerName {c.server_name}", f"    ServerAlias {c.ip}",
@@ -359,7 +359,7 @@ chown root:"$WEBGROUP" {CONF_DIR}/htpasswd; chmod 0640 {CONF_DIR}/htpasswd"""
         auth = f"rm -f {CONF_DIR}/htpasswd"
     expect = "401" if c.mode == "https-basic" else "200"
     return f"""#!/bin/bash
-# VCF Download Wizzard - offline depot repository with Apache (ICTBIT)
+# VCF Download Wizard - offline depot repository with Apache (ICTBIT)
 set -euo pipefail
 log() {{ echo "[repo] $*"; }}
 WEB={q(root)}
@@ -397,7 +397,7 @@ else
 fi
 getent group "$WEBGROUP" >/dev/null || WEBGROUP=root
 
-# an earlier nginx depot from this wizzard would hold the same port
+# an earlier nginx depot from this wizard would hold the same port
 if [ -f /etc/nginx/conf.d/vcf-depot.conf ]; then
   log "Removing the previous nginx depot site (replaced by Apache)"
   rm -f /etc/nginx/conf.d/vcf-depot.conf

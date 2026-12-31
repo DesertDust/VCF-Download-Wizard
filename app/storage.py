@@ -240,7 +240,7 @@ def render_expand_script(f: dict) -> str:
         raise StorageError(f["blocked"])
     if not f.get("plan"):
         raise StorageError(f"{f.get('mount')} has no free space to grow into")
-    lines = ["#!/bin/bash", "# VCF Download Wizzard - expand a filesystem online (ICTBIT)", "set -euo pipefail",
+    lines = ["#!/bin/bash", "# VCF Download Wizard - expand a filesystem online (ICTBIT)", "set -euo pipefail",
              'log() { echo "[storage] $*"; }', f"log {shlex.quote('Before: ' + f['mount'])}; df -h {shlex.quote(f['mount'])} || true"]
     for s in f["plan"]:
         cmd = s["cmd"]

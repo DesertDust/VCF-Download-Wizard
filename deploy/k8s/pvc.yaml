@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vcf-download-wizzard-data
+  name: vcf-download-wizard-data
 spec:
   # Wizard memory: profiles.json (settings, ui state, Fernet-encrypted activation code). Tiny.
   accessModes: [ReadWriteOnce]

@@ -20,6 +20,11 @@
   enlarged in vSphere. Warns when a folder is on tmpfs (in-memory).
 - Static files revalidate (`Cache-Control: no-cache`) so a redeploy is picked up without a hard refresh.
 - Clean light theme.
+- Renamed: "Wizzard" → **VCF Download Wizard** everywhere (repo `vcf-download-wizard`, Kubernetes namespace
+  `vcf-download-wizard`, host name `vcf-wizard.local`, VM work folder `~/.vcf-wizard`, header `X-Wizard`).
+  Upgrades migrate automatically: the encryption key and saved servers move to the new namespace (old one is
+  removed), `~/.vcf-wizzard` on each VM is moved on first login and left as a symlink, and the certificate is
+  re-issued for the new host name.
 - Fixed: fast jobs were sometimes reported as "lost" (status race).
 
 ## 1.1.0 — 2026-12-31
@@ -37,7 +42,7 @@
 - Tool logs found in the 9.1.2 layout (`log/vdt.log`).
 
 ## 1.0.0 — 2026-12-31
-- First release of VCF Download Wizzard (ICTBIT).
+- First release of VCF Download Wizard (ICTBIT).
 - Guided wizard: connect, tool, authentication (software depot ID and activation code), depot and proxy,
   available downloads, jobs, offline depot web server.
 - Forms for every vcf-download-tool 9.1.x command and option, plus live `--help` forms.

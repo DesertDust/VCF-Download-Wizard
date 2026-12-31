@@ -8,7 +8,7 @@ from app.main import create_app
 from app.remote import LocalRemote
 
 FAKE_ROOT = Path(__file__).parent / "fake_vcfdt" / "vcf-download-tool-9.1.1.0200.25801073"
-H = {"X-Wizzard": "1"}
+H = {"X-Wizard": "1"}
 
 
 @pytest.fixture()
@@ -38,13 +38,13 @@ def login(c):
 def test_health_and_meta(client):
     assert client.get("/api/health").json()["status"] == "ok"
     meta = client.get("/api/meta").json()
-    assert meta["name"] == "VCF Download Wizzard"
+    assert meta["name"] == "VCF Download Wizard"
     assert "binaries" in meta["catalog"]
 
 
 def test_index_is_branded(client):
     html = client.get("/").text
-    assert "VCF Download Wizzard" in html and "ictbit" in html.lower()
+    assert "VCF Download Wizard" in html and "ictbit" in html.lower()
 
 
 def test_post_without_csrf_header_rejected(client):
@@ -85,7 +85,7 @@ def test_mkdir_rejects_bad_names(client, tmp_path, name):
     login(client)
     r = client.post("/api/fs/mkdir", json={"parent": str(tmp_path / "home"), "name": name}, headers=H)
     assert r.status_code == 400
-    assert not any(p.name not in ("home", ".vcf-wizzard") for p in (tmp_path / "home").iterdir())
+    assert not any(p.name not in ("home", ".vcf-wizard") for p in (tmp_path / "home").iterdir())
 
 
 def test_mkdir_requires_absolute_parent_and_session(client):

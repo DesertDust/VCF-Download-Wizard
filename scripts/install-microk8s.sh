@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VCF Download Wizzard - prepare this machine: MicroK8s + addons + image builder. (c) ICTBIT
+# VCF Download Wizard - prepare this machine: MicroK8s + addons + image builder. (c) ICTBIT
 # Idempotent. Needs sudo. Works on small VMs (2 vCPU / 2 GB): no registry addon, images are
 # imported straight into MicroK8s' containerd by deploy.sh.
 set -euo pipefail

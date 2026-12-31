@@ -1,9 +1,9 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vcf-download-wizzard
+  name: vcf-download-wizard
   labels: &labels
-    app.kubernetes.io/name: vcf-download-wizzard
+    app.kubernetes.io/name: vcf-download-wizard
     app.kubernetes.io/vendor: ictbit
 spec:
   # Exactly one replica: live SSH sessions and in-memory credentials are held per pod.
@@ -12,11 +12,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: vcf-download-wizzard
+      app.kubernetes.io/name: vcf-download-wizard
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: vcf-download-wizzard
+        app.kubernetes.io/name: vcf-download-wizard
         app.kubernetes.io/vendor: ictbit
     spec:
       automountServiceAccountToken: false
@@ -30,17 +30,17 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: localhost:32000/vcf-download-wizzard:latest
+          image: localhost:32000/vcf-download-wizard:latest
           imagePullPolicy: IfNotPresent   # image is imported into containerd by scripts/deploy.sh
           ports:
             - name: http
               containerPort: 8080
           envFrom:
             - configMapRef:
-                name: vcf-download-wizzard
+                name: vcf-download-wizard
             - secretRef:
                 # VCFW_SECRET_KEY: Fernet key that encrypts the saved activation code (created by deploy.sh)
-                name: vcf-download-wizzard-key
+                name: vcf-download-wizard-key
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -72,5 +72,5 @@ spec:
             sizeLimit: 4Gi   # spool for uploading the tool archive to the VM
         - name: data
           persistentVolumeClaim:
-            claimName: vcf-download-wizzard-data
+            claimName: vcf-download-wizard-data
       terminationGracePeriodSeconds: 20

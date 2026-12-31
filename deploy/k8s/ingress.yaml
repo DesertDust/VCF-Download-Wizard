@@ -1,7 +1,7 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: vcf-download-wizzard
+  name: vcf-download-wizard
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
@@ -12,17 +12,17 @@ metadata:
 spec:
   ingressClassName: public
   tls:
-    - hosts: [vcf-wizzard.local]
-      secretName: vcf-download-wizzard-tls
+    - hosts: [vcf-wizard.local]
+      secretName: vcf-download-wizard-tls
   rules:
-    - host: vcf-wizzard.local
+    - host: vcf-wizard.local
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: vcf-download-wizzard
+                name: vcf-download-wizard
                 port:
                   name: http
     # host-less rule: the app is also reachable as https://<node-ip>/
@@ -32,6 +32,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: vcf-download-wizzard
+                name: vcf-download-wizard
                 port:
                   name: http
