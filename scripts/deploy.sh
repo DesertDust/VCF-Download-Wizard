@@ -38,13 +38,20 @@ $K kustomize deploy/k8s | sed "s#$IMG:latest#$IMG:$TAG#g; s#vcf-wizzard.local#$H
 $K -n "$NS" rollout status deploy/vcf-download-wizzard --timeout=240s
 
 # Requests to https://<ip>/ carry no SNI: serve our certificate as the controller default instead of the
-# ingress "fake certificate".
-CTRL=$($K -n ingress get ds -o name | head -1)
-if [ -n "$CTRL" ] && ! $K -n ingress get "$CTRL" -o jsonpath='{.spec.template.spec.containers[0].args}' \
-     | grep -q "default-ssl-certificate=$NS/vcf-download-wizzard-tls"; then
-  log "Setting $NS/vcf-download-wizzard-tls as default ingress certificate"
-  $K -n ingress patch "$CTRL" --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/args/-\",\"value\":\"--default-ssl-certificate=$NS/vcf-download-wizzard-tls\"}]"
-  $K -n ingress rollout status "$CTRL" --timeout=180s
+# ingress "fake certificate". MicroK8s >= 1.35 ships Traefik (TLSStore), older releases ingress-nginx (flag).
+if $K get crd tlsstores.traefik.io >/dev/null 2>&1; then
+  log "Traefik: setting default TLS certificate"
+  $K -n ingress create secret tls vcf-download-wizzard-tls --cert=deploy/tls/tls.crt --key=deploy/tls/tls.key \
+     --dry-run=client -o yaml | $K apply -f -
+  printf 'apiVersion: traefik.io/v1alpha1\nkind: TLSStore\nmetadata:\n  name: default\n  namespace: ingress\nspec:\n  defaultCertificate:\n    secretName: vcf-download-wizzard-tls\n' | $K apply -f -
+else
+  CTRL=$($K -n ingress get ds -o name | head -1)
+  if [ -n "$CTRL" ] && ! $K -n ingress get "$CTRL" -o jsonpath='{.spec.template.spec.containers[0].args}' \
+       | grep -q "default-ssl-certificate=$NS/vcf-download-wizzard-tls"; then
+    log "ingress-nginx: setting default TLS certificate"
+    $K -n ingress patch "$CTRL" --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/args/-\",\"value\":\"--default-ssl-certificate=$NS/vcf-download-wizzard-tls\"}]"
+    $K -n ingress rollout status "$CTRL" --timeout=180s
+  fi
 fi
 
 if ! grep -qE "[[:space:]]$HOST([[:space:]]|$)" /etc/hosts; then
