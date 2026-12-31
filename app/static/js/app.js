@@ -338,10 +338,11 @@ async function viewTool() {
       h("dt", {}, "Binary"), h("dd", {}, s.tool.binary)),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => go("auth") }, "Next: Authentication →"))));
   }
-  const folder = h("input", { placeholder: "/home/ubuntu/vcf-download-tool-9.1.x", value: (s.settings && s.settings.tool_folder) || "" });
+  const folder = h("input", { placeholder: "/home/ubuntu/vcf-download-tool-9.1.x", value: (s.settings && s.settings.tool_folder) || (s.tool && s.tool.root) || "" });
   const result = h("div");
   const isArchive = (p) => /\.(tar\.gz|tgz)$/i.test(p || "");
-  const dirOf = (p) => (isArchive(p) || /\/vcf-download-tool$/.test(p)) ? (p.replace(/\/[^/]+$/, "") || "/") : p.replace(/\/+$/, "") || "/";
+  // archive, binary or an extracted vcf-download-tool-<ver> folder -> the folder it lives in; plain folders as-is
+  const dirOf = (p) => (isArchive(p) || /\/vcf-download-tool(-[^/]+)?\/?$/.test(p)) ? (p.replace(/\/+$/, "").replace(/\/[^/]+$/, "") || "/") : p.replace(/\/+$/, "") || "/";
   // the upload destination follows the tool folder until the user changes it themselves
   const dest = h("input", { value: folder.value ? dirOf(folder.value) : "/home/" + s.username });
   let destTouched = false;
@@ -357,7 +358,7 @@ async function viewTool() {
     clear(result);
     try {
       const r = await api("POST", "/api/tool/locate", { folder: folder.value });
-      state.session.tool = r.tool; renderConn(); toast((isArchive(folder.value) ? "Extracted and found VCF Download Tool " : "Found VCF Download Tool ") + (r.tool.version || ""));
+      state.session.tool = r.tool; state.session.settings = { ...(state.session.settings || {}), tool_folder: r.tool.root }; renderConn(); toast((isArchive(folder.value) ? "Extracted and found VCF Download Tool " : "Found VCF Download Tool ") + (r.tool.version || ""));
       viewTool();
     } catch (e) {
       result.append(alertBox("err", e.message));
@@ -366,7 +367,7 @@ async function viewTool() {
         const b = h("button", { class: "btn small" }, "Extract " + t.split("/").pop());
         b.addEventListener("click", () => busy(b, async () => {
           const r = await api("POST", "/api/tool/extract", { tarball: t, dest: t.replace(/\/[^/]+$/, "") });
-          state.session.tool = r.tool; renderConn(); toast("Extracted and detected tool " + (r.tool.version || "")); viewTool();
+          state.session.tool = r.tool; state.session.settings = { ...(state.session.settings || {}), tool_folder: r.tool.root }; renderConn(); toast("Extracted and detected tool " + (r.tool.version || "")); viewTool();
         }));
         result.append(h("div", { class: "row" }, b));
       });
@@ -398,7 +399,7 @@ async function viewTool() {
       if (xhr.status !== 200) return toast("Upload failed: " + xhr.responseText, true);
       const r = JSON.parse(xhr.responseText); toast("Uploaded " + r.path + " — extracting…");
       try { const x = await api("POST", "/api/tool/extract", { tarball: r.path, dest: dest.value });
-        state.session.tool = x.tool; renderConn(); viewTool(); } catch (e) { toast(e.message, true); }
+        state.session.tool = x.tool; state.session.settings = { ...(state.session.settings || {}), tool_folder: x.tool.root }; renderConn(); viewTool(); } catch (e) { toast(e.message, true); }
     };
     xhr.send(fd);
   });
