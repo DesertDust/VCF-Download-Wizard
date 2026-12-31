@@ -15,9 +15,9 @@ DOCKER="docker"; docker info >/dev/null 2>&1 || DOCKER="sudo docker"
 NODE_IP=${NODE_IP:-$(hostname -I | awk '{print $1}')}
 
 log "Building $IMG:$TAG"
-$DOCKER build -t "$IMG:$TAG" -t "$IMG:latest" .
-$DOCKER push "$IMG:$TAG"
-$DOCKER push "$IMG:latest"
+$DOCKER build -t "$IMG:$TAG" .
+log "Importing image into MicroK8s containerd (no registry needed)"
+$DOCKER save "$IMG:$TAG" | sudo microk8s ctr image import -
 
 mkdir -p deploy/tls
 if [ ! -s deploy/tls/tls.crt ] || [ "${REGENERATE_CERT:-0}" = 1 ]; then

@@ -31,7 +31,7 @@ spec:
       containers:
         - name: app
           image: localhost:32000/vcf-download-wizzard:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent   # image is imported into containerd by scripts/deploy.sh
           ports:
             - name: http
               containerPort: 8080
