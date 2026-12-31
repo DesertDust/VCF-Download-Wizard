@@ -272,24 +272,32 @@ function envCard(env) {
 
 // ------------------------------------------------------------------ folder picker (browse + new folder)
 // Binds to a text input: browsing a folder writes its path into the input; files are selectable unless dirsOnly.
-function folderPicker(input, { dirsOnly = false } = {}) {
+function folderPicker(input, { dirsOnly = false, onChange = null } = {}) {
   const box = h("div", { class: "picker", hidden: true });
   let cwd = null;
   const join = (a, b) => (a.replace(/\/$/, "") + "/" + b).replace(/^\/\//, "/");
+  const set = (v) => { input.value = v; if (onChange) onChange(v); };
   async function open(path) {
     let p = path || input.value.trim() || "~", r = null;
+    if (!path && /\.(tar\.gz|tgz)$/.test(p)) p = p.replace(/\/[^/]+$/, "") || "/";  // a selected archive: open its folder
     for (let i = 0; i < 12 && !r; i++) {  // typed path may not exist yet: walk up to the nearest existing parent
       try { r = await api("GET", "/api/tool/browse?path=" + encodeURIComponent(p)); }
       catch (e) { if (path || p === "/" || p === "~" || !p.startsWith("/")) throw e; p = p.replace(/\/[^/]+\/?$/, "") || "/"; }
     }
-    cwd = r.path; input.value = r.path; box.hidden = false; render(r.entries);
+    cwd = r.path; set(r.path); box.hidden = false; render(r.entries);
   }
   function render(entries) {
     const list = h("div", { class: "browse" });
     list.append(h("div", { onclick: () => open(cwd.replace(/\/[^/]+\/?$/, "") || "/").catch(e => toast(e.message, true)) }, "⬆ .."));
-    entries.filter(e => !dirsOnly || e.endsWith("/")).forEach(e => list.append(h("div", {
-      onclick: () => e.endsWith("/") ? open(join(cwd, e.slice(0, -1))).catch(x => toast(x.message, true)) : (input.value = join(cwd, e)),
-    }, (e.endsWith("/") ? "📁 " : "📄 ") + e)));
+    entries.filter(e => !dirsOnly || e.endsWith("/")).forEach(e => {
+      const row = h("div", { class: /\.(tar\.gz|tgz)$/.test(e) ? "archive" : null }, (e.endsWith("/") ? "📁 " : /\.(tar\.gz|tgz)$/.test(e) ? "📦 " : "📄 ") + e);
+      row.addEventListener("click", () => {
+        if (e.endsWith("/")) return open(join(cwd, e.slice(0, -1))).catch(x => toast(x.message, true));
+        list.querySelectorAll(".selected").forEach(x => x.classList.remove("selected"));
+        row.classList.add("selected"); set(join(cwd, e));
+      });
+      list.append(row);
+    });
     const form = h("div", { class: "row newdir", hidden: true });
     const name = h("input", { placeholder: "new folder name", maxlength: "255", autocomplete: "off" });
     const create = h("button", { class: "btn small" }, "Create");
@@ -332,13 +340,24 @@ async function viewTool() {
   }
   const folder = h("input", { placeholder: "/home/ubuntu/vcf-download-tool-9.1.x", value: (s.settings && s.settings.tool_folder) || "" });
   const result = h("div");
-  const toolPicker = folderPicker(folder);
+  const isArchive = (p) => /\.(tar\.gz|tgz)$/i.test(p || "");
+  const dirOf = (p) => (isArchive(p) || /\/vcf-download-tool$/.test(p)) ? (p.replace(/\/[^/]+$/, "") || "/") : p.replace(/\/+$/, "") || "/";
+  // the upload destination follows the tool folder until the user changes it themselves
+  const dest = h("input", { value: folder.value ? dirOf(folder.value) : "/home/" + s.username });
+  let destTouched = false;
+  dest.addEventListener("input", () => { destTouched = true; });
   const locateBtn = h("button", { class: "btn" }, "Use this folder");
+  const onFolder = (p) => {
+    if (!destTouched && p) dest.value = dirOf(p.trim());
+    locateBtn.textContent = isArchive(p) ? "Extract & use archive" : "Use this folder";
+  };
+  folder.addEventListener("input", () => onFolder(folder.value));
+  const toolPicker = folderPicker(folder, { onChange: onFolder });
   locateBtn.addEventListener("click", () => busy(locateBtn, async () => {
     clear(result);
     try {
       const r = await api("POST", "/api/tool/locate", { folder: folder.value });
-      state.session.tool = r.tool; renderConn(); toast("Found VCF Download Tool " + (r.tool.version || ""));
+      state.session.tool = r.tool; renderConn(); toast((isArchive(folder.value) ? "Extracted and found VCF Download Tool " : "Found VCF Download Tool ") + (r.tool.version || ""));
       viewTool();
     } catch (e) {
       result.append(alertBox("err", e.message));
@@ -355,13 +374,18 @@ async function viewTool() {
     }
   }).catch(() => {}));
   m.append(card(h("h2", {}, "Tool folder on the VM"),
-    h("div", { class: "row" }, field("Folder", folder, "Root folder, its bin/ folder, or the binary itself"),
+    h("div", { class: "row" }, field("Folder", folder, "The extracted folder, its bin/ folder, or the vcf-download-tool .tar.gz archive (extracted for you)"),
       toolPicker.button, locateBtn),
     toolPicker.box, result));
 
   // upload archive
-  const file = h("input", { type: "file", accept: ".tar.gz,.tgz" });
-  const dest = h("input", { value: "/home/" + s.username });
+  // NB: accept=".tar.gz" greys the file out in many OS file dialogs (they only match the last extension) -
+  // accept any gzip and validate the name ourselves.
+  const file = h("input", { type: "file", accept: ".gz,.tgz,application/gzip,application/x-gzip,application/x-compressed-tar" });
+  file.addEventListener("change", () => {
+    const f = file.files[0];
+    if (f && !isArchive(f.name)) { toast(f.name + " is not a .tar.gz / .tgz archive", true); file.value = ""; }
+  });
   const upBtn = h("button", { class: "btn ghost" }, "Upload archive to VM");
   const prog = h("div", { class: "progress", hidden: true }, h("div"));
   upBtn.addEventListener("click", () => {
@@ -378,7 +402,7 @@ async function viewTool() {
     };
     xhr.send(fd);
   });
-  const destPicker = folderPicker(dest, { dirsOnly: true });
+  const destPicker = folderPicker(dest, { dirsOnly: true, onChange: () => { destTouched = true; } });
   m.append(card(h("h2", {}, "Don't have it on the VM yet?"),
     h("p", { class: "muted" }, "Upload the archive from your workstation; the wizard copies it over SSH and extracts it. ",
       h("a", { href: BROADCOM_LINKS.download, target: "_blank", rel: "noopener noreferrer" }, "Download it from Broadcom ↗")),

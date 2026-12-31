@@ -95,6 +95,11 @@ class ToolService:
         folder = (folder or "").strip()
         if not folder or re.search(r"[\x00-\x1f]", folder):
             raise ToolError("Enter the folder where the VCF Download Tool was extracted")
+        if folder.endswith((".tar.gz", ".tgz")):
+            # user picked the archive itself: extract it next to itself and use the result
+            if self._sh(f"test -f {q(folder)}", timeout=10).rc != 0:
+                raise ToolError(f"Archive {folder} not found on the VM")
+            folder = self.extract(folder, folder.rsplit("/", 1)[0] or "/")
         script = f"""
 f={q(folder)}
 case "$f" in "~"*) f="$HOME${{f#\\~}}";; esac

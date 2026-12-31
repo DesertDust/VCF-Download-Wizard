@@ -149,6 +149,8 @@ legend { color: var(--sky); padding: 0 6px; font-weight: 600; font-size: 12px; }
 .browse { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
 .browse div { padding: 5px 10px; cursor: pointer; font-family: Consolas, monospace; font-size: 12px; }
 .browse div:hover { background: var(--ink-3); }
+.browse div.archive { color: var(--sky); }
+.browse div.selected { background: rgba(133,118,255,.25); outline: 1px solid var(--violet); }
 .picker { margin-top: 8px; }
 .picker .browse { margin-top: 6px; }
 .picker-bar { display: flex; gap: 8px; align-items: center; }

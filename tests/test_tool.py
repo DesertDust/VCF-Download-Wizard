@@ -42,6 +42,31 @@ def test_locate_reports_tarballs(tmp_path):
     assert ei.value.tarballs == [str(d / "vcf-download-tool-9.1.1.0.123.tar.gz")]
 
 
+def _make_tool_tarball(tmp_path):
+    import tarfile
+    src = Path(__file__).parent / "fake_vcfdt" / "vcf-download-tool-9.1.1.0200.25801073"
+    dl = tmp_path / "dl"
+    dl.mkdir()
+    tgz = dl / "vcf-download-tool-9.1.1.0200.25801073.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(src, arcname=src.name)
+    return dl, tgz
+
+
+def test_locate_on_a_tarball_extracts_next_to_it_and_uses_it(tmp_path):
+    dl, tgz = _make_tool_tarball(tmp_path)
+    info = ToolService(LocalRemote(home=str(tmp_path))).locate(str(tgz))
+    assert info.root == str(dl / "vcf-download-tool-9.1.1.0200.25801073")
+    assert info.version == "9.1.1.0200.25801073"
+
+
+def test_locate_on_a_non_tool_file_is_rejected(tmp_path):
+    f = tmp_path / "notes.txt"
+    f.write_text("x")
+    with pytest.raises(ToolError):
+        ToolService(LocalRemote(home=str(tmp_path))).locate(str(f))
+
+
 def test_generate_depot_id(svc):
     res = svc.generate_depot_id()
     assert res["depot_id"] == "4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77"
