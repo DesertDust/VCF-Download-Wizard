@@ -543,3 +543,32 @@ def test_cleanup_rejects_unknown_keys(client, tmp_path):
     _ready(client, tmp_path, FILES)
     assert client.post("/api/depot/cleanup/start", json={"keys": ["VCENTER|1234567"]}, headers=H).status_code == 400
     assert client.post("/api/depot/cleanup/start", json={"keys": []}, headers=H).status_code == 422
+
+
+# ------------------------------------------------------------------ download size + transfer progress
+def test_batch_records_expected_size_and_transfer_reports_bytes(client, tmp_path):
+    store = _ready(client, tmp_path, [("VCENTER/VMware-VCSA-all-9.1.0.0.25500001.iso", 200)])
+    r = client.post("/api/downloads/batch", json={"items": [{"type": "binaries", "ids": [
+        "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa"]}], "expected_bytes": 13421772800}, headers=H)
+    assert r.status_code == 200, r.text
+    jid = r.json()["job_id"]
+    (store / "PROD" / "COMP" / "VCENTER" / "growing.part").write_bytes(b"x" * 300_000)   # download in flight
+    t = client.get(f"/api/jobs/{jid}/transfer")
+    assert t.status_code == 200, t.text
+    d = t.json()
+    assert d["expected_bytes"] == 13421772800
+    assert d["done_bytes"] >= 290_000                     # folder growth since the job started
+    assert d["free_bytes"] > 0 and d["store"] == str(store)
+
+
+def test_transfer_for_job_without_size_info(client, tmp_path):
+    _ready(client, tmp_path, [])
+    jid = client.post("/api/downloads/batch", json={"items": [{"type": "metadata"}]}, headers=H).json()["job_id"]
+    d = client.get(f"/api/jobs/{jid}/transfer").json()
+    assert d["expected_bytes"] is None and d["done_bytes"] >= 0
+
+
+def test_expected_bytes_must_be_sane(client, tmp_path):
+    _ready(client, tmp_path, [])
+    r = client.post("/api/downloads/batch", json={"items": [{"type": "metadata"}], "expected_bytes": -5}, headers=H)
+    assert r.status_code == 422

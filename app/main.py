@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import time
 import shlex
 import uuid
 from contextlib import asynccontextmanager
@@ -105,6 +106,7 @@ class BatchItem(BaseModel):
 class BatchIn(BaseModel):
     items: list[BatchItem]
     title: str | None = Field(default=None, max_length=120)
+    expected_bytes: int | None = Field(default=None, ge=0, le=100 * 1024 ** 4)   # from the list sizes (estimate)
 
 
 class LabelIn(BaseModel):
@@ -714,8 +716,28 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
             built.append(build_command(cmd, inject(cmd, values, s), secret_dir="/pending"))
         title = body.title or ("Download " + ", ".join(parts))
         audit.info("host=%s user=%s batch=%s", s.host, s.username, " ; ".join(b.display for b in built))
-        jid = s.tool.start_job(built, title=title, key="download-batch", meta={"ids": ids})
+        store = s.settings["depot_store"]
+        kb = s.remote.run(f"du -sk {q(store)} 2>/dev/null | cut -f1", timeout=120).out.strip()
+        meta = {"ids": ids, "store": store, "expected_bytes": body.expected_bytes,
+                "start_kb": int(kb) if kb.isdigit() else 0}
+        jid = s.tool.start_job(built, title=title, key="download-batch", meta=meta)
         return {"job_id": jid, "title": title, "steps": len(built)}
+
+    @app.get("/api/jobs/{jid}/transfer")
+    def job_transfer(jid: str, request: Request):
+        """How much a download job has written so far: growth of the download folder since the job started."""
+        s = sess(request)
+        meta = s.tool.job_meta(jid)
+        store = meta.get("store") or s.settings.get("depot_store")
+        if not store:
+            raise HTTPException(400, "this job has no download folder")
+        r = s.remote.run(f"du -sk {q(store)} 2>/dev/null | cut -f1; df -Pk {q(store)} 2>/dev/null | awk 'NR==2{{print $4}}'",
+                         timeout=120).out.split()
+        now_kb = int(r[0]) if r and r[0].isdigit() else 0
+        free_kb = int(r[1]) if len(r) > 1 and r[1].isdigit() else 0
+        start_kb = int(meta.get("start_kb") or now_kb)
+        return {"store": store, "expected_bytes": meta.get("expected_bytes"),
+                "done_bytes": max(0, now_kb - start_kb) * 1024, "free_bytes": free_kb * 1024, "now": time.time()}
 
     @app.get("/api/depot/inventory")
     def depot_inventory(request: Request):
@@ -749,7 +771,8 @@ true""", timeout=300)
                 c["bytes"] += int(size)
         done = set()
         for j in s.tool.list_jobs(limit=100):
-            if j.get("state") == "succeeded":
+            # only downloads that wrote to THIS folder (jobs before 1.3 did not record it: the file check covers them)
+            if j.get("state") == "succeeded" and (j.get("store") or "").rstrip("/") == store.rstrip("/"):
                 done.update(j.get("ids") or [])
         return {"exists": True, "store": store, "total_kb": total, "sections": sections,
                 "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done)}

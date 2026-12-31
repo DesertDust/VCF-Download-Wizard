@@ -299,3 +299,16 @@ table.data.inv details.files summary { cursor: pointer; color: var(--muted); }
 .actionbar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 10px; margin-top: 18px;
   padding: 12px 16px; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 -6px 24px rgba(20, 24, 40, .08); }
+
+/* ---- download size ------------------------------------------------------------------------------ */
+.sizecard { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sizecard.nofit { border-color: var(--err); background: var(--err-soft); }
+table.sizes { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+table.sizes td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+table.sizes td.amt { text-align: right; white-space: nowrap; }
+table.sizes tr.total td { border-bottom: 0; border-top: 2px solid var(--line-2); font-size: 15px; }
+table.sizes tr.skip td { color: var(--muted); }
+.fit .progress { margin: 4px 0 8px; }
+.ok-text { color: var(--ok); }
+.err-text { color: var(--err); }
+.xfer { margin: 6px 0 2px; font-size: 14px; }

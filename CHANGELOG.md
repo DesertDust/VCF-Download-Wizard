@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 — 2027-01-01
+- **How big is this download?** Before you start: size per kind (installation, upgrade, artifacts), items shared
+  between lists counted once ("included above"), already-downloaded items skipped, the total, and whether it fits in
+  the free space of the download folder — with links to expand the disk or clean up old packages when it doesn't.
+  ESX patches and metadata are shown as "size not known yet" (Broadcom does not publish it in advance).
+- **Progress in GB**: "12.3 GB of about 42 GB downloaded · 35 MB/s · about 18 min left · free on disk", measured from
+  the growth of the download folder; warns when the rest will not fit.
+- Fixed: "already downloaded" counted bundles from earlier downloads into a *different* folder.
+
 ## 1.3.0 — 2026-12-31
 - **Depot inventory** (📦 Inventory in the header): every component in the depot with its versions, builds, files,
   size and download date; support files (manifests) and tool-managed sections (metadata, vSAN HCL, ESX patch store)

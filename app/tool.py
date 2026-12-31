@@ -384,6 +384,15 @@ echo "STARTED=$(cat started 2>/dev/null)"; echo "FINISHED=$(cat finished 2>/dev/
         self._sh(f"pid=$(cat {q(jdir)}/pid 2>/dev/null) && [ -n \"$pid\" ] && kill -TERM -- -\"$pid\" 2>/dev/null "
                  f"|| kill -TERM \"$pid\" 2>/dev/null; true")
 
+    def job_meta(self, jid: str) -> dict:
+        raw = self.remote.read_bytes(f"{self._job_dir(jid)}/job.json")
+        if not raw:
+            raise ToolError("job not found")
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ToolError("job record is damaged") from exc
+
     def list_jobs(self, limit: int = 50) -> list[dict]:
         r = self._sh(f"""cd {q(self.workdir)}/jobs 2>/dev/null || exit 0
 for d in $(ls -1 | sort -r | head -n {int(limit)}); do [ -f "$d/job.json" ] && cat "$d/job.json" && echo; done""",

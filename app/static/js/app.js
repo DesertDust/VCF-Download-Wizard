@@ -689,25 +689,64 @@ async function viewChoose() {
     for (const k of Object.keys(results)) if (!sel.kinds.includes(k)) { delete results[k]; }
     drawLists(); updateSummary();
   }
-  function updateSummary() {
-    const parts = []; let gb = 0, ready = true; const counted = new Set();
+  // free space where the downloads go (for "does it fit?")
+  let space = null;
+  api("GET", "/api/system/storage?paths=" + encodeURIComponent(settings().depot_store || "/")).then(rep => {
+    const mount = rep.paths[settings().depot_store] || "/";
+    space = rep.filesystems.find(x => x.mount === mount) || null; updateSummary();
+  }).catch(() => {});
+  const GiB = 1024 ** 3;
+  function sizePlan() {
+    const rows = []; let gb = 0, ready = true, unknown = []; const counted = new Set(); let skippedN = 0, skippedGb = 0;
     for (const k of sel.kinds) {
       const kd = KINDS.find(x => x.value === k);
-      if (kd.list) {
-        const r = results[k];
-        if (!r) { ready = false; continue; }
-        const picked = r.rows.filter(x => r.selected.has(x._id));
-        picked.forEach(x => { if (!counted.has(x._id)) { counted.add(x._id); gb += sizeToGB(x._size); } });
-        if (picked.length) parts.push(`${kd.title} (${picked.length})`);
-      } else parts.push(kd.title);
+      if (!kd.list) { unknown.push(kd.title); continue; }
+      const r = results[k];
+      if (!r) { ready = false; continue; }
+      const picked = r.rows.filter(x => r.selected.has(x._id));
+      let kgb = 0, dup = 0;
+      picked.forEach(x => { if (!counted.has(x._id)) { counted.add(x._id); kgb += sizeToGB(x._size); } else dup++; });
+      gb += kgb;
+      if (picked.length) rows.push({ title: kd.title, n: picked.length, gb: kgb, dup });
     }
+    const skipped = new Map();      // already in the folder and not ticked anywhere (counted once)
+    for (const k of sel.kinds) {
+      const r = results[k]; if (!r || !r.rows) continue;
+      r.rows.filter(x => x._have && !counted.has(x._id)).forEach(x => skipped.set(x._id, sizeToGB(x._size)));
+    }
+    skippedN = skipped.size; skippedGb = [...skipped.values()].reduce((a, b) => a + b, 0);
+    return { rows, gb, ready, unknown, skippedN, skippedGb, any: rows.length + unknown.length > 0 };
+  }
+  function updateSummary() {
+    const p = sizePlan();
     clear(summary);
     if (!sel.kinds.length) { dlBtn.disabled = true; clear(dlBtn).append("Tick something to download"); return; }
-    if (!ready) { dlBtn.disabled = true; clear(dlBtn).append("Show the lists first"); return; }
-    dlBtn.disabled = !parts.length;
-    clear(dlBtn).append(parts.length ? "Download all" + (gb ? ` (${gb.toFixed(1)} GB)` : "") : "Nothing selected");
-    if (parts.length) summary.append(h("div", { class: "summary" }, h("div", { class: "what" }, h("b", {}, "Your download: "), parts.join(" + ")),
-      gb ? h("span", { class: "badge" }, `${gb.toFixed(1)} GB`) : null));
+    if (!p.ready) { dlBtn.disabled = true; clear(dlBtn).append("Show the lists first"); return; }
+    dlBtn.disabled = !p.any;
+    clear(dlBtn).append(p.any ? "Download all" + (p.gb ? ` (${p.gb.toFixed(1)} GB)` : "") : "Nothing selected");
+    if (!p.any) return;
+    const free = space ? space.avail / GiB : null;
+    const fits = free === null || p.gb <= free - 1;
+    const tb = h("tbody");
+    p.rows.forEach(r => tb.append(h("tr", {}, h("td", {}, r.title), h("td", { class: "muted" }, `${r.n} item${r.n === 1 ? "" : "s"}`),
+      h("td", { class: "amt" }, r.dup === r.n ? h("span", { class: "muted" }, "included above") : `${r.gb.toFixed(1)} GB`,
+        r.dup && r.dup < r.n ? h("span", { class: "muted small-text" }, ` (+${r.dup} included above)`) : null))));
+    p.unknown.forEach(t => tb.append(h("tr", {}, h("td", {}, t), h("td", { class: "muted" }, "—"),
+      h("td", { class: "amt muted", title: "Broadcom does not publish this size in advance; the tool reports it while downloading" }, "size not known yet"))));
+    if (p.skippedN) tb.append(h("tr", { class: "skip" }, h("td", {}, "Already downloaded — skipped"), h("td", { class: "muted" }, `${p.skippedN} item${p.skippedN === 1 ? "" : "s"}`),
+      h("td", { class: "amt muted" }, `−${p.skippedGb.toFixed(1)} GB`)));
+    tb.append(h("tr", { class: "total" }, h("td", {}, h("b", {}, "Total download")), h("td", {}), h("td", { class: "amt" }, h("b", {}, p.gb ? `${p.gb.toFixed(1)} GB` : "—"),
+      p.unknown.length && p.gb ? h("span", { class: "muted small-text" }, " + " + p.unknown.length + " unknown") : null)));
+    const exp = space && space.expandable > 0 && !space.blocked;
+    summary.append(h("div", { class: "sizecard" + (fits ? "" : " nofit") },
+      h("h3", { style: "margin-top:0" }, "How big is this download?"),
+      h("table", { class: "sizes" }, tb),
+      space ? h("div", { class: "fit" },
+        usageBar(space.used + p.gb * GiB, space.size),
+        fits ? h("div", {}, h("b", { class: "ok-text" }, "✓ Fits. "), `${free.toFixed(1)} GB free in ${space.mount}; about ${(free - p.gb).toFixed(1)} GB left afterwards.`)
+          : h("div", {}, h("b", { class: "err-text" }, "✗ Not enough space. "), `Needs ${p.gb.toFixed(1)} GB, but only ${free.toFixed(1)} GB is free in ${space.mount}. `,
+            exp ? h("a", { href: "#folder" }, `Expand the disk (+${fmtBytes(space.expandable)} available)`) : "Enlarge the disk in vSphere", " or ",
+            h("a", { href: "#x/inventory" }, "clean up old packages"), ".")) : null));
   }
   function drawLists() {
     clear(lists);
@@ -762,7 +801,10 @@ async function viewChoose() {
       if (it.ids && byType[it.type]) byType[it.type].ids = [...new Set([...byType[it.type].ids, ...it.ids])];
       else { const c = { ...it }; if (it.ids) byType[it.type] = c; merged.push(c); }
     }
-    const r = await api("POST", "/api/downloads/batch", { items: merged });
+    const p = sizePlan();
+    if (space && p.gb > space.avail / GiB - 1 &&
+        !confirm(`This download needs about ${p.gb.toFixed(1)} GB but only ${(space.avail / GiB).toFixed(1)} GB is free. It will fail when the disk is full.\n\nStart anyway?`)) return;
+    const r = await api("POST", "/api/downloads/batch", { items: merged, expected_bytes: p.gb ? Math.round(p.gb * GiB) : null });
     saveUi({ job_download: r.job_id }); go("progress");
   }, "Starting…")));
   const esxForce = h("input", { type: "checkbox" });
@@ -780,7 +822,7 @@ async function viewChoose() {
 }
 
 // ================================================================== generic job progress
-function jobPanel(jid, { title, onDone } = {}) {
+function jobPanel(jid, { title, onDone, transfer = false } = {}) {
   const pctEl = h("span", { class: "pct" }, ""); const stEl = h("span", { class: "badge" });
   const bar = h("div", { class: "progress indeterminate" }, h("div"));
   const act = h("div", { class: "activity" }, "Starting…");
@@ -789,9 +831,36 @@ function jobPanel(jid, { title, onDone } = {}) {
   const cancel = h("button", { class: "btn danger small" }, "Cancel");
   cancel.addEventListener("click", async () => { if (confirm("Cancel this job? Files already written are kept.")) { await api("POST", `/api/jobs/${jid}/cancel`); toast("Cancel requested"); } });
   const titleEl = h("h2", { style: "margin:0" }, title || "Working");
+  const xfer = h("div", { class: "xfer", hidden: true });
+  let xferPrev = null, xferRate = null;
+  async function xferTick(final = false) {
+    try {
+      const t = await api("GET", `/api/jobs/${jid}/transfer`);
+      if (xferPrev && t.now > xferPrev.now) {
+        const r = Math.max(0, (t.done_bytes - xferPrev.done) / (t.now - xferPrev.now));
+        xferRate = xferRate === null ? r : 0.7 * xferRate + 0.3 * r;          // smoothed speed
+      }
+      xferPrev = { done: t.done_bytes, now: t.now };
+      const parts = [];
+      parts.push(h("b", {}, fmtBytes(t.done_bytes)), t.expected_bytes ? ` of about ${fmtBytes(t.expected_bytes)} downloaded` : " downloaded");
+      if (!final && xferRate > 1024) {
+        parts.push(` · ${fmtBytes(xferRate)}/s`);
+        if (t.expected_bytes && t.expected_bytes > t.done_bytes) {
+          const s = (t.expected_bytes - t.done_bytes) / xferRate;
+          parts.push(` · about ${s >= 3600 ? Math.floor(s / 3600) + " h " : ""}${Math.max(1, Math.round(s % 3600 / 60))} min left`);
+        }
+      }
+      parts.push(h("span", { class: "muted" }, ` · ${fmtBytes(t.free_bytes)} free on disk`));
+      clear(xfer).append(...parts); xfer.hidden = false;
+      if (t.expected_bytes && t.free_bytes < Math.max(0, t.expected_bytes - t.done_bytes) && !final) {
+        xfer.append(h("div", { class: "err-text" }, "⚠ The rest of the download will not fit on the disk."));
+      }
+    } catch (_) { /* no size info for this job */ }
+  }
+  if (transfer) { xferTick(); state.pollers.push(setInterval(xferTick, 6000)); }
   const box = h("div", { class: "card focus" },
     h("div", { class: "row center", style: "justify-content:space-between" }, titleEl, stEl),
-    h("div", { class: "bigstat" }, pctEl, elapsed), bar, act, h("div", { class: "row" }, cancel), result,
+    h("div", { class: "bigstat" }, pctEl, elapsed), bar, xfer, act, h("div", { class: "row" }, cancel), result,
     h("details", { class: "raw" }, h("summary", {}, "Show details (log)"), pre));
   let offset = 0;
   async function tick() {
@@ -820,6 +889,7 @@ function jobPanel(jid, { title, onDone } = {}) {
         if (s.state === "succeeded") { bar.firstChild.style.width = "100%"; pctEl.textContent = "100%"; }
         else clear(result).append(hintBox(s.hint || { title: s.state === "cancelled" ? "Cancelled" : "This did not finish",
           fix: "Open the log below to see what happened, fix the cause and try again." }, null));
+        if (transfer) xferTick(true);
         if (onDone) onDone(s, text, result);
       }
     } catch (e) { stopPollers(); toast(e.message, true); }
@@ -845,7 +915,7 @@ async function viewProgress() {
   const { id, job, others } = await pickJob("job_download", /download|binaries|artifacts|esx|metadata/);
   if (!id) { m.append(card(h("p", {}, "Nothing is downloading yet.")), footer({ back: "choose", primary: nextBtn("Choose downloads →", "choose") })); return; }
   const after = h("div");
-  m.append(jobPanel(id, { title: job ? job.title : "Download", onDone: (s, _t, result) => {
+  m.append(jobPanel(id, { title: job ? job.title : "Download", transfer: !!(job && job.store), onDone: (s, _t, result) => {
     if (s.state === "succeeded") result.append(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`));
     state.inventory = null;
     clear(after).append(footer({ back: "choose",
