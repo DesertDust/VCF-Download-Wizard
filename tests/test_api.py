@@ -412,3 +412,42 @@ def test_repo_dry_run_renders_the_apache_setup(client, tmp_path):
     assert client.post("/api/repo/start", json=body, headers=H).status_code == 400
     body.update(basic_password="pw1", web_root="/etc")
     assert client.post("/api/repo/start", json=body, headers=H).status_code == 400
+
+
+# ------------------------------------------------------------------ server storage
+STORAGE_FIX = Path(__file__).parent / "fixtures" / "storage_vm_1tb_ext4.txt"
+
+
+def test_storage_report_shows_free_and_growable_space(client, monkeypatch):
+    from app import storage
+    monkeypatch.setattr(storage, "gather_script", lambda paths=None, sudo=False: f"cat {STORAGE_FIX}")
+    login(client)
+    r = client.get("/api/system/storage")
+    assert r.status_code == 200, r.text
+    root = next(f for f in r.json()["filesystems"] if f["mount"] == "/")
+    assert root["avail"] == 2756739072 and root["expandable"] > 998 * 1024 ** 3
+    assert r.json()["disks"][0]["name"] == "sda"
+
+
+def test_storage_expand_dry_run_and_validation(client, monkeypatch):
+    from app import storage
+    monkeypatch.setattr(storage, "gather_script", lambda paths=None, sudo=False: f"cat {STORAGE_FIX}")
+    login(client)
+    r = client.post("/api/system/storage/expand", json={"mount": "/", "dry_run": True}, headers=H)
+    assert r.status_code == 200, r.text
+    assert "growpart /dev/sda 2" in r.json()["script"] and "resize2fs /dev/sda2" in r.json()["script"]
+    assert client.post("/api/system/storage/expand", json={"mount": "/boot/efi", "dry_run": True},
+                       headers=H).status_code == 400          # nothing to grow into
+    assert client.post("/api/system/storage/expand", json={"mount": "/nope", "dry_run": True},
+                       headers=H).status_code == 404
+
+
+def test_storage_report_runs_on_a_real_host(client):
+    # LocalRemote = this machine, read-only commands; never offer a (fake) sudo password to the real host
+    r = client.post("/api/session", json={"host": "10.0.0.5", "port": 22, "username": "ubuntu", "password": "pw",
+                                          "fingerprint": "SHA256:abc", "use_password_for_sudo": False}, headers=H)
+    assert r.status_code == 200
+    r = client.get("/api/system/storage", params={"paths": "/tmp"})
+    assert r.status_code == 200, r.text
+    assert any(f["mount"] for f in r.json()["filesystems"])
+    assert "/tmp" in r.json()["paths"]

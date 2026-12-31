@@ -23,6 +23,9 @@ Start by picking a task, then a server (saved servers are remembered, with optio
 | **Export as a zip** | server with the downloads | Folder + zip path (+ Apache packages for an offline install) → Progress → download link / scp hint |
 | **Set up an offline repository** | air-gapped server | Depot files (zip on the server, upload, or an existing folder) → Web server (name, IP, login mode) → Publish (installs Apache offline, unpacks, HTTPS + basic auth, self-test, certificate) |
 
+**Server storage** (💾 Storage): free space per filesystem, disk space not in use yet, Refresh, online
+**Expand** (no reboot) and a rescan after you enlarge the virtual disk in vSphere.
+
 Air-gapped flow: **Download → Export as a zip → carry the zip in → Set up an offline repository.**
 
 Everything long runs as a detached job on the server with live progress; you can close the browser.

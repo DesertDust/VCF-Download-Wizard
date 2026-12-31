@@ -14,12 +14,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__
+from . import __version__, storage
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
 from .profiles import SETTINGS_KEYS, ProfileStore
 from .repo import RepoConfig, RepoError, render_export_script, render_repo_script
@@ -132,6 +132,12 @@ class RepoIn(BaseModel):
     dry_run: bool = False
 
 
+class StorageIn(BaseModel):
+    mount: str | None = None
+    sudo_password: str | None = None
+    dry_run: bool = False
+
+
 class DepotWebIn(BaseModel):
     server_name: str
     ip: str
@@ -189,8 +195,10 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/") or request.url.path == "/":
             resp.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"      # revalidate (ETag) so a redeploy is picked up at once
         return resp
 
     @app.exception_handler(ToolError)
@@ -697,6 +705,64 @@ true""", timeout=300)
                 done.update(j.get("ids") or [])
         return {"exists": True, "store": store, "total_kb": total, "sections": sections,
                 "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done)}
+
+    # ---------------------------------------------------------- server storage (free space, expand disk)
+    def _has_sudo(s: Session, pw: str | None) -> bool:
+        if pw or s.sudo_password:
+            return True
+        return s.remote.run("sudo -n true 2>/dev/null && echo yes || echo no", timeout=20).out.strip() == "yes"
+
+    def _storage(s: Session, pw: str | None = None, paths: list[str] | None = None) -> dict:
+        """Read as the SSH user; only LVM details need root, so sudo is used only when an LVM volume is mounted."""
+        paths = [p for p in (paths or []) if p] or [p for p in (s.settings.get("depot_store"),) if p]
+        rep = storage.parse_report(s.remote.run(storage.gather_script(paths, sudo=False), timeout=90).out)
+        uses_lvm = any((rep["nodes"].get(d["source"]) or {}).get("type") == "lvm" for d in rep["df"])
+        if uses_lvm and _has_sudo(s, pw):
+            res = run_sudo_script(s, storage.gather_script(paths, sudo=True), {}, pw,
+                                  f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}", timeout=90)
+            if "===END" in res["output"]:
+                rep = storage.parse_report(res["output"])
+            elif not pw and s.sudo_password:
+                s.sudo_password = None    # sudo rejected the login password: never retry it (PAM lockout)
+        return storage.analyze(rep)
+
+    @app.get("/api/system/storage")
+    def system_storage(request: Request, paths: list[str] | None = Query(default=None)):
+        """Free space per filesystem, unallocated disk space and what can be expanded (read-only)."""
+        return _storage(sess(request), paths=paths)
+
+    @app.post("/api/system/storage/rescan")
+    def system_storage_rescan(body: StorageIn, request: Request):
+        """After enlarging the virtual disk in vSphere: make the kernel see the new size, then report."""
+        s = sess(request)
+        if not _has_sudo(s, body.sudo_password):
+            raise HTTPException(400, "sudo needs a password - enter the sudo password for this server")
+        res = run_sudo_script(s, storage.render_rescan_script(), {}, body.sudo_password,
+                              f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}", timeout=120)
+        audit.info("storage-rescan host=%s rc=%s", s.host, res["rc"])
+        return {"rc": res["rc"], "output": res["output"], "storage": _storage(s, body.sudo_password)}
+
+    @app.post("/api/system/storage/expand")
+    def system_storage_expand(body: StorageIn, request: Request):
+        """Grow a filesystem online into the free disk space (growpart / pvresize / lvextend / resize2fs ...)."""
+        s = sess(request)
+        rep = _storage(s, body.sudo_password)
+        f = next((x for x in rep["filesystems"] if x["mount"] == body.mount), None)
+        if not f:
+            raise HTTPException(404, f"no filesystem mounted at {body.mount}")
+        try:
+            script = storage.render_expand_script(f)
+        except storage.StorageError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if body.dry_run:
+            return {"script": script, "filesystem": f}
+        if not _has_sudo(s, body.sudo_password):
+            raise HTTPException(400, "sudo needs a password - enter the sudo password for this server")
+        audit.info("storage-expand host=%s mount=%s plan=%s", s.host, f["mount"],
+                   " ; ".join(" ".join(x["cmd"]) for x in f["plan"]))
+        res = run_sudo_script(s, script, {}, body.sudo_password, f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}",
+                              timeout=600)
+        return {"rc": res["rc"], "output": res["output"], "storage": _storage(s, body.sudo_password)}
 
     # ---------------------------------------------------------- export / repo (air-gapped)
     @app.post("/api/export/start")

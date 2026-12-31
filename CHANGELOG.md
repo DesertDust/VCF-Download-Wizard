@@ -13,6 +13,12 @@
   installs Apache (offline from the bundle, else apt/dnf), unpacks safely (zip-slip check, disk-space check),
   HTTPS + basic auth on PROD/COMP and PROD/metadata, 80→443 redirect, self-test, certificate download.
   Detects ports held by Kubernetes ingress (hostPort) and refuses to run on a broken dpkg state.
+- **Server storage** (💾 Storage in the header, and a "Disk space for …" card on the download-folder, export and
+  web-server steps): free/used/total per filesystem, unallocated disk space, unused disks, ↻ Refresh, and
+  **Expand** — grows a filesystem online into free disk space (growpart → resize2fs / xfs_growfs / btrfs, or
+  growpart → pvresize → lvextend -r for LVM). "I enlarged the disk — rescan" makes the kernel see a disk that was
+  enlarged in vSphere. Warns when a folder is on tmpfs (in-memory).
+- Static files revalidate (`Cache-Control: no-cache`) so a redeploy is picked up without a hard refresh.
 - Clean light theme.
 - Fixed: fast jobs were sometimes reported as "lost" (status race).
 

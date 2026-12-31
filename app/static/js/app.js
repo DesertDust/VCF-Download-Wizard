@@ -191,6 +191,7 @@ function renderChrome() {
   $("#conn-text").textContent = s ? (s.label ? `${s.label} · ` : "") + `${s.username}@${s.host}` : "Not connected";
   $("#logout").hidden = !s;
   $("#expert").hidden = !s;
+  $("#storage-link").hidden = !s;
 }
 function page(stepId, title, lead, ...content) {
   const m = clear(main()); m.classList.remove("wide");
@@ -563,7 +564,9 @@ async function viewFolder() {
   const m = page("folder", "Where should the downloads go?",
     "A folder on this server. /var/www/html works best: you can export it as a zip later, and an Apache repository serves it as-is. VCF binaries are large — plan for several hundred GB.");
   const path = h("input", { value: st.depot_store || "/var/www/html" });
-  const picker = folderPicker(path, { dirsOnly: true });
+  const space = storageWidget(path.value);
+  const picker = folderPicker(path, { dirsOnly: true, onChange: (v) => space.setPath(v) });
+  path.addEventListener("input", () => space.setPath(path.value));
   const usage = h("div");
   async function showUsage() {
     clear(usage);
@@ -571,11 +574,7 @@ async function viewFolder() {
     try {
       const u = await api("GET", "/api/depot/usage");
       if (!u.exists) return usage.append(alertBox("warn", "The folder does not exist yet — it will be created."));
-      const pct = u.fs_kb ? Math.round(100 * u.fs_used_kb / u.fs_kb) : 0;
-      const bar = h("div", { class: "progress" }, h("div")); bar.firstChild.style.width = pct + "%";
-      usage.append(h("div", { class: "stats" }, h("div", { class: "stat" }, h("b", {}, fmtKB(u.total_kb)), h("span", {}, "already downloaded")),
-        h("div", { class: "stat" }, h("b", {}, fmtKB(u.fs_avail_kb)), h("span", {}, `free of ${fmtKB(u.fs_kb)}`))), bar,
-        u.fs_avail_kb < 200 * 1024 * 1024 ? alertBox("warn", h("b", { class: "t" }, "Low disk space"), "Less than 200 GB free. Give the server a bigger disk or pick a folder on another disk.") : null);
+      usage.append(h("p", { class: "muted small-text" }, `Already downloaded here: ${fmtKB(u.total_kb)}`));
     } catch (e) { usage.append(alertBox("err", e.message)); }
   }
   const ps = h("input", { value: st.proxy_server || "", placeholder: "proxy.example.com:3128" });
@@ -610,7 +609,7 @@ async function viewFolder() {
     state.session.settings.depot_store = p; go("choose");
   }, "Preparing folder…")));
   m.append(card(h("div", { class: "row" }, field("Download folder on the server", path, "Created for you (with sudo if needed) and owned by your SSH user"), picker.button),
-    picker.box, usage), proxy, footer({ back: "access", primary: cont }));
+    picker.box, usage), space, proxy, footer({ back: "access", primary: cont }));
   showUsage();
 }
 
@@ -863,8 +862,11 @@ async function viewExport() {
   const srcPicker = folderPicker(src, { dirsOnly: true });
   const dest = h("input", { value: ex.dest || `/home/${s.username}/vcf-depot-${today()}.zip` });
   const destDir = h("input", { hidden: true });
-  const destPicker = folderPicker(destDir, { dirsOnly: true, onChange: (d) => { const name = (dest.value.split("/").pop() || `vcf-depot-${today()}.zip`); dest.value = d.replace(/\/$/, "") + "/" + name; } });
+  const destPicker = folderPicker(destDir, { dirsOnly: true, onChange: (d) => { const name = (dest.value.split("/").pop() || `vcf-depot-${today()}.zip`); dest.value = d.replace(/\/$/, "") + "/" + name; space.setPath(dirOfDest()); } });   // only called on click, after space exists
   const withApache = h("input", { type: "checkbox", checked: ex.include_apache !== false });
+  const dirOfDest = () => dest.value.trim().replace(/\/[^/]*$/, "") || "/";
+  const space = storageWidget(dirOfDest());
+  dest.addEventListener("input", () => space.setPath(dirOfDest()));
   const info = h("div");
   async function sizes() {
     clear(info);
@@ -884,6 +886,7 @@ async function viewExport() {
     saveUi({ job_export: r.job_id }); go("exportrun");
   }, "Starting…")));
   m.append(card(h("div", { class: "row" }, field("Folder to export", src, "Usually your download folder, e.g. /var/www/html"), srcPicker.button), srcPicker.box, info),
+    space,
     card(h("div", { class: "row" }, field("Save the zip as", dest, "On this server"), destPicker.button), destPicker.box,
       h("label", { class: "check" }, withApache, h("span", {}, h("b", {}, "Include Apache for an offline install"), h("br"),
         h("span", { class: "muted small-text" }, "Adds the Apache packages (about 50 MB) so the air-gapped server can install the web server without internet. Works when both servers run the same Ubuntu/Debian release.")))),
@@ -981,7 +984,9 @@ async function viewWebServer() {
   const name = h("input", { value: rp.server_name || (state.env && state.env.HOSTNAME) || "" });
   const ip = h("input", { value: rp.ip || ips[0] || s.host });
   const web = h("input", { value: rs.kind === "folder" ? rs.folder : (rp.web_root || "/var/www/html") });
-  const webPk = folderPicker(web, { dirsOnly: true });
+  const webSpace = storageWidget(web.value);
+  const webPk = folderPicker(web, { dirsOnly: true, onChange: (v) => webSpace.setPath(v) });
+  web.addEventListener("input", () => webSpace.setPath(web.value));
   let mode = rp.mode || "https-basic";
   const user = h("input", { value: rp.username || "vcfdepot" });
   const pw = h("input", { type: "password", autocomplete: "new-password", placeholder: "choose a password for VCF to use" });
@@ -1023,6 +1028,7 @@ async function viewWebServer() {
       ], mode, (v) => { mode = v; authBox.hidden = v !== "https-basic"; }),
       authBox,
       needSudoPw ? field("Your sudo password on this server", sudo, "Needed to install Apache and write to the web folder. Not stored.") : null),
+    webSpace,
     more("Use my own certificate or port",
       h("div", { class: "row" }, h("div", { class: "field small" }, h("label", {}, "Port"), port)),
       h("div", { class: "row" }, field("Certificate (PEM)", cert), field("Private key (PEM)", key)),
@@ -1208,6 +1214,130 @@ function folderPicker(input, { dirsOnly = false, onChange = null, fileMatch = nu
   return { button, box, open };
 }
 
+// ================================================================== server storage (free space, expand disk)
+const pct = (a, b) => b ? Math.min(100, Math.round(100 * a / b)) : 0;
+const needSudoPw = () => !(state.env && /nopasswd/i.test(state.env.SUDO || "")) && !S().sudo_password_in_memory;
+function usageBar(used, size) {
+  const bar = h("div", { class: "progress" }, h("div")); bar.firstChild.style.width = pct(used, size) + "%";
+  if (pct(used, size) >= 90) bar.firstChild.style.background = "#c62f3b";
+  return bar;
+}
+async function expandFs(f, sudoInput, onDone) {
+  const plan = f.plan.map(s => "  " + s.cmd.join(" ")).join("\n");
+  if (!confirm(`Grow ${f.mount} by about ${fmtBytes(f.expandable)}?\n\nThis runs online (no reboot, no data moved):\n${plan}\n\nTip: take a VM snapshot first if this server matters.`)) return;
+  const r = await api("POST", "/api/system/storage/expand", { mount: f.mount, sudo_password: (sudoInput && sudoInput.value) || null });
+  if (sudoInput) sudoInput.value = "";
+  const nf = (r.storage.filesystems || []).find(x => x.mount === f.mount);
+  if (r.rc === 0) toast(`✓ ${f.mount} now has ${nf ? fmtBytes(nf.avail) : "more"} free`);
+  else toast("Expanding failed — see the details", true);
+  onDone(r);
+}
+/** Compact "disk space for <path>" card with Refresh + Expand, used on the folder / export / web server steps. */
+function storageWidget(path) {
+  const box = h("div");
+  let timer;
+  box.setPath = (p) => { p = (p || "").trim(); if (!p.startsWith("/") || p === path) return; path = p; clearTimeout(timer); timer = setTimeout(load, 500); };
+  async function load() {
+    clear(box).append(h("p", { class: "muted small-text" }, h("span", { class: "spinner" }), " Checking disk space…"));
+    let rep;
+    try { rep = await api("GET", "/api/system/storage?paths=" + encodeURIComponent(path)); }
+    catch (e) { clear(box).append(alertBox("err", e.message)); return; }
+    const mount = rep.paths[path] || "/";
+    const f = rep.filesystems.find(x => x.mount === mount);
+    if (!f) {
+      const t = (rep.path_types || {})[path];
+      clear(box).append(alertBox("warn", h("b", { class: "t" }, `${path} is on ${mount}${t ? " (" + t + ")" : ""}`),
+        t === "tmpfs" ? "That is a temporary in-memory folder: it is emptied on reboot and is not on a disk. Pick a folder such as /var/www/html."
+          : "That is not a local disk partition, so the wizard cannot show or expand its disk space."));
+      return;
+    }
+    const sudo = h("input", { type: "password", autocomplete: "off", placeholder: "sudo password" });
+    const refresh = h("button", { class: "btn ghost small" }, "↻ Refresh");
+    refresh.addEventListener("click", () => quiet(busy(refresh, load, "Refreshing…")));
+    const grow = f.expandable > 0 && !f.blocked;
+    const ex = h("button", { class: "btn small" }, `Expand to use +${fmtBytes(f.expandable || 0)}`);
+    const out = h("div");
+    ex.addEventListener("click", () => quiet(busy(ex, () => expandFs(f, sudo, (r) => {
+      load().then(() => { if (r.rc !== 0) box.append(hintBox({ title: "Expanding failed", fix: "See the details." }, r.output)); });
+    }), "Expanding…")));
+    clear(box).append(h("div", { class: "card" },
+      h("div", { class: "row center", style: "justify-content:space-between" },
+        h("b", {}, `Disk space for ${path}`, mount !== path ? h("span", { class: "muted small-text" }, `  (on ${mount}, ${f.device})`) : null), refresh),
+      h("div", { class: "stats" }, h("div", { class: "stat" }, h("b", {}, fmtBytes(f.avail)), h("span", {}, "free")),
+        h("div", { class: "stat" }, h("b", {}, fmtBytes(f.size)), h("span", {}, "total")),
+        f.expandable ? h("div", { class: "stat" }, h("b", {}, fmtBytes(f.expandable)), h("span", {}, "unused disk space")) : null),
+      usageBar(f.used, f.size),
+      grow ? alertBox("info", h("b", { class: "t" }, `This server has ${fmtBytes(f.expandable)} of disk space that ${mount} is not using`),
+        "The wizard can grow it now — online, no reboot.", h("div", { class: "row center", style: "margin-top:8px" },
+          needSudoPw() ? h("div", { style: "max-width:220px" }, sudo) : null, ex,
+          h("a", { href: "#x/storage", class: "small-text" }, "Details"))) : null,
+      f.blocked && f.expandable !== 0 ? alertBox("warn", f.blocked) : null,
+      !grow && f.avail < 200 * 1024 ** 3 ? h("p", { class: "muted small-text" }, "Need more space? Enlarge the disk in vSphere, then open ",
+        h("a", { href: "#x/storage" }, "Server storage"), " and click “Rescan disks”.") : null, out));
+  }
+  load();
+  return box;
+}
+async function viewStorage() {
+  const m = expertPage("Server storage", "Free space on this server, disk space that is not in use yet, and one-click online expansion.");
+  m.querySelector(".eyebrow").textContent = "Server";
+  const sudo = h("input", { type: "password", autocomplete: "off", placeholder: "sudo password for " + S().username });
+  const sudoField = needSudoPw() ? h("div", { class: "field", style: "max-width:300px" }, h("label", {}, "Sudo password"), sudo, h("div", { class: "hint" }, "Needed to rescan or expand. Not stored.")) : null;
+  const refresh = h("button", { class: "btn ghost" }, "↻ Refresh");
+  const rescan = h("button", { class: "btn ghost" }, "I enlarged the disk — rescan");
+  const box = h("div"); const log = h("div");
+  m.append(card(h("div", { class: "row center" }, refresh, rescan, sudoField),
+    h("details", { class: "raw" }, h("summary", {}, "How do I give this VM more space?"),
+      h("ol", { class: "steps" }, h("li", {}, "vSphere Client → the VM → ", h("b", {}, "Edit Settings → Hard disk 1"), " → enter a bigger size → OK (works while the VM is running; delete snapshots first if the field is greyed out)."),
+        h("li", {}, "Here: click ", h("b", {}, "I enlarged the disk — rescan"), "."), h("li", {}, "Click ", h("b", {}, "Expand"), " on the filesystem that should get the space.")))), log, box);
+  function render(rep) {
+    clear(box);
+    const fsCards = rep.filesystems.map(f => {
+      const ex = h("button", { class: "btn" }, `Expand to use +${fmtBytes(f.expandable || 0)}`);
+      ex.addEventListener("click", () => quiet(busy(ex, () => expandFs(f, sudo, (r) => {
+        render(r.storage); clear(log).append(r.rc === 0 ? alertBox("ok", h("b", { class: "t" }, `✓ ${f.mount} expanded`), h("details", { class: "raw" }, h("summary", {}, "Show details"), h("pre", { class: "out" }, r.output)))
+          : hintBox({ title: "Expanding failed", fix: "Nothing was changed if the first step failed. See the details." }, r.output));
+      }), "Expanding…")));
+      const tags = Object.entries(rep.paths || {}).filter(([, mt]) => mt === f.mount).map(([p]) => h("span", { class: "badge" }, p));
+      return h("div", { class: "card" + (f.expandable > 0 && !f.blocked ? " focus" : "") },
+        h("div", { class: "card-title" }, f.mount, h("span", { class: "muted small-text mono" }, `${f.device} · ${f.fstype}`), tags),
+        h("div", { class: "stats" }, h("div", { class: "stat" }, h("b", {}, fmtBytes(f.avail)), h("span", {}, "free")),
+          h("div", { class: "stat" }, h("b", {}, fmtBytes(f.used)), h("span", {}, "used")),
+          h("div", { class: "stat" }, h("b", {}, fmtBytes(f.size)), h("span", {}, "total")),
+          h("div", { class: "stat" }, h("b", {}, f.expandable === null ? "?" : f.expandable ? fmtBytes(f.expandable) : "—"), h("span", {}, "can grow by"))),
+        usageBar(f.used, f.size),
+        f.expandable > 0 && !f.blocked ? h("div", {}, h("div", { class: "row center" }, ex,
+          h("span", { class: "muted small-text" }, "Online — no reboot, no data moved.")),
+          h("details", { class: "raw" }, h("summary", {}, "What will run"), h("pre", { class: "out" }, f.plan.map(s => `# ${s.why}\n${s.cmd.join(" ")}`).join("\n")))) : null,
+        f.blocked ? alertBox("warn", f.blocked) : null,
+        f.note && !f.expandable ? h("p", { class: "muted small-text" }, f.note) : null);
+    });
+    box.append(h("h2", {}, "Filesystems"), ...fsCards);
+    const tb = h("tbody");
+    rep.disks.forEach(d => {
+      tb.append(h("tr", {}, h("td", {}, h("b", {}, d.path)), h("td", {}, fmtBytes(d.size)), h("td", {}, d.partitions.length ? d.partitions.map(p => `${p.name} ${fmtBytes(p.size)}${p.fstype ? " " + p.fstype : ""}${p.mounts.length ? " → " + p.mounts.join(", ") : ""}`).join(" · ") : "—"),
+        h("td", {}, d.unallocated ? h("span", { class: "badge running" }, fmtBytes(d.unallocated) + " unallocated") : h("span", { class: "muted" }, "none"))));
+    });
+    box.append(h("h2", { style: "margin-top:22px" }, "Disks"), h("div", { class: "table-wrap" }, h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Disk"), h("th", {}, "Size"), h("th", {}, "Partitions"), h("th", {}, "Not used yet"))), tb)));
+    rep.unused_disks.forEach(d => box.append(alertBox("info", h("b", { class: "t" }, `${d.path} (${fmtBytes(d.size)}) is not used`),
+      "It has no partitions or filesystem. To use it for downloads, partition, format and mount it (e.g. at /var/www/html) — the wizard does not format disks.")));
+    if (!rep.lvm_checked && rep.filesystems.some(f => f.kind === "lvm")) box.append(alertBox("warn", "Enter the sudo password and click Refresh to check LVM free space."));
+  }
+  async function load() {
+    clear(box).append(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Reading disks…"));
+    try { render(await api("GET", "/api/system/storage")); } catch (e) { clear(box).append(alertBox("err", e.message)); }
+  }
+  refresh.addEventListener("click", () => quiet(busy(refresh, load, "Refreshing…")));
+  rescan.addEventListener("click", () => quiet(busy(rescan, async () => {
+    const r = await api("POST", "/api/system/storage/rescan", { sudo_password: sudo.value || null });
+    sudo.value = sudo.value;  // keep for a following Expand click
+    render(r.storage);
+    clear(log).append(alertBox(r.rc === 0 ? "ok" : "err", h("b", { class: "t" }, r.rc === 0 ? "Disks rescanned" : "Rescan failed"), h("pre", { class: "out" }, r.output.trim() || "(no output)")));
+  }, "Rescanning…")));
+  load();
+}
+
 // ================================================================== expert tools
 function expertPage(title, lead) {
   const m = clear(main()); m.classList.add("wide");
@@ -1307,7 +1437,7 @@ async function viewLogs() {
 
 const VIEWS = { start: viewStart, server: viewServer, tool: viewTool, access: viewAccess, folder: viewFolder, choose: viewChoose,
   progress: viewProgress, export: viewExport, exportrun: viewExportRun, source: viewSource, webserver: viewWebServer, publish: viewPublish };
-const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, logs: viewLogs };
+const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, logs: viewLogs, storage: viewStorage };
 
 // ================================================================== boot
 (async function boot() {
