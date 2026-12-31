@@ -7,6 +7,7 @@ import time
 VERSION = "9.1.1.0200.25801073"
 BANNER = f"*********Welcome to VCF Download Tool***********\nVersion: {VERSION}\n"
 
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ROOT_HELP = """Usage: vcf-download-tool [-hv] [COMMAND]
   -h, --help      Show this help message and exit.
   -v, --version   Print version information and exit.
@@ -124,7 +125,24 @@ def main(argv):
         return 0
     ceip_gate(argv)
     cmd = " ".join(a for a in argv[:2])
+    # like the real 9.1.2: the ID lives in a state file; 'generate' asks before regenerating it
+    id_file = os.path.join(ROOT, "conf", ".depot-id")
+    if cmd == "configuration get" and "--software-depot-id" in argv:
+        if not os.path.exists(id_file):
+            print("Software depot ID is not generated yet. Use: vcf-download-tool configuration generate --software-depot-id")
+            return 1
+        did = open(id_file).read().strip()
+        print(f"Use this link to register https://vcf.broadcom.com/vcf/clm/download-manager/register?serviceId={did}. "
+              f"Alternatively login at https://vcf.broadcom.com, select Software depot Registration and use this Software depot ID: {did}")
+        return 0
     if cmd == "configuration generate" and "--software-depot-id" in argv:
+        if os.path.exists(id_file) and "--force" not in argv:
+            print("Confirm Software depot ID regeneration. Current activation code will be invalidated. (Y/N)?")
+            if not sys.stdin.isatty() and not sys.stdin.readline():
+                print("ERROR: No line found")
+                return 1
+        os.makedirs(os.path.dirname(id_file), exist_ok=True)
+        open(id_file, "w").write("4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77")
         print("Software Depot ID: 4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77")
         print("Register this ID at https://vcf.broadcom.com > Software Depot Registrations")
         return 0

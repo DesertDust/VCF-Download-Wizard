@@ -17,7 +17,8 @@ _CHOICES = re.compile(r"Valid values:\s*([A-Za-z0-9_, |]+)")
 _SECRET_HINT = re.compile(r"(password|token|activation-code)", re.I)
 _VERSION = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+\.\d+(?:\.\d+)*)(?![\d.])")
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
-_DEPOT_ID = re.compile(r"(?i)depot[\s_-]*id\s*[:=]?\s*\n?\s*([A-Za-z0-9][A-Za-z0-9-]{7,})")
+_DEPOT_ID = re.compile(r"(?i)depot[\s_-]*id\s*[:=]\s*\n?\s*([A-Za-z0-9]+(?:-[A-Za-z0-9]+){3,})")
+_REGISTER_URL = re.compile(r"https://vcf\.broadcom\.com/\S*register\S*?(?=[.,;)]?(?:\s|$))")
 
 
 def strip_ansi(text: str) -> str:
@@ -30,11 +31,18 @@ def parse_version(text: str) -> str | None:
 
 
 def parse_depot_id(text: str) -> str | None:
+    """Real 9.1.2: '... use this Software depot ID: <uuid>'. Only an ID-shaped token (UUID or
+    dash-separated groups) is accepted - never a plain word from a prompt."""
     t = strip_ansi(text)
-    m = _DEPOT_ID.search(t)
-    if m:
-        return m.group(1)
     m = _UUID.search(t)
+    if m:
+        return m.group(0)
+    m = _DEPOT_ID.search(t)
+    return m.group(1) if m else None
+
+
+def parse_registration_url(text: str) -> str | None:
+    m = _REGISTER_URL.search(strip_ansi(text))
     return m.group(0) if m else None
 
 
@@ -167,6 +175,10 @@ def _slice_rows(header_line: str, starts: list[int], body: list[str]) -> dict:
 
 # ------------------------------------------------------------------ plain-language error hints
 _HINTS = [
+    (r"(?i)software depot id regeneration",
+     "This tool already has a Software Depot ID",
+     "The wizard keeps the existing ID, because generating a new one would invalidate your current activation code. "
+     "Use the ID shown in step 3 (Broadcom access)."),
     (r"CEIP\(Y/N\)|NoSuchElementException: No line found",
      "The tool stopped to ask about CEIP",
      "The VCF Download Tool asks once whether to join Broadcom's Customer Experience Improvement Program (CEIP). "

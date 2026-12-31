@@ -15,37 +15,44 @@ HTTPS offline depot for VCF.
 
 ## Features
 
-| Step | What the GUI does |
-|---|---|
-| 1. Connect | VM IP / port / user + password **or** private key. Checks the host-key fingerprint first (trust-on-first-use). Credentials are **never stored**. |
-| 2. Download Tool | You enter the tool folder (or browse to it, upload the `.tar.gz`, or extract an archive already on the VM). Detects the version and sets the CEIP choice so the tool never stops at a prompt. |
-| 3. Authentication | Runs `configuration generate --software-depot-id`, shows the **Software Depot ID**, and walks you through registering it at **vcf.broadcom.com → Software Depot Registrations → New Registration**. Takes the **activation code** (or a legacy download token) into memory and checks it against Broadcom. |
-| 4. Depot & Proxy | Creates the depot store (with sudo if needed), shows disk usage, proxy settings, and imports a proxy CA into the tool's JRE (keytool). |
-| 5. Available Downloads | Lists **binaries / artifacts / releases** with every filter in a sortable, filterable table. You tick bundles and click **Download selected**. Also covers ESX (platform enable/disable, custom depot URLs, download, metadata) and VCF metadata. |
-| 6. Jobs | Long commands run **detached on the VM** (`setsid`), so they keep going after browser closes, pod restarts or SSH drops. Live log, progress, cancel. |
-| 7. Depot Web Server | Installs and configures **nginx** as the VCF offline depot (HTTPS + basic auth / HTTPS / HTTP) following Broadcom's layout. Gives you the URL, user and certificate to enter in VCF Installer / VCF Operations / SDDC Manager. |
-| All Commands | A form for **every** `vcf-download-tool` command and option (binaries, artifacts, metadata, releases, esx, depot, configuration). |
-| Live --help | Reads `--help` from the tool **installed on the VM** and builds a form from it, so options added in newer tool builds still work. |
-| Tool Logs | Tail of `logs/*.log` (e.g. `esximage.log`). |
+A guided wizard: one task per screen, a stepper at the top, and one main button per step. Returning
+users only type their VM password. Everything else is remembered on the server.
+
+| Step | What you do | What the wizard does for you |
+|---|---|---|
+| 1. Connect | VM address, user, password (or SSH key) | Checks and remembers the host-key fingerprint. Next time: *"Welcome back"* plus password only. The password is never stored. |
+| 2. Download tool | Pick the folder **or the `.tar.gz`** on the VM, or upload it, or follow the Broadcom download link | Extracts archives next to themselves, detects the version, and answers the one-time **CEIP** question up front (default *No*) so the tool never stops at a prompt. |
+| 3. Broadcom access | Click **Register this ID on Broadcom ↗**, paste the activation code | Reads the existing **Software Depot ID** (generates one only if none exists, and **never regenerates**, which would invalidate your code), checks the code with Broadcom, and remembers it encrypted (opt-out). |
+| 4. Download folder | Pick the folder | Creates it (sudo if needed), shows free space, warns under 200 GB. Proxy and proxy CA are under *"My VM needs a proxy"*. |
+| 5. Choose downloads | Install / Upgrade / ESX / Artifacts / Metadata, plus VCF or VVF and a version | Loads versions from Broadcom, lists bundles with everything preselected, and shows the total size. |
+| 6. Progress | Nothing to type | Progress bar, current activity, elapsed time, cancel. Jobs run **detached on the VM**, so you can close the browser. Failures come with plain-language hints. |
+| 7. Share as depot (optional) | Name, login mode, password | Installs **nginx** as the VCF offline depot (HTTPS + basic auth / HTTPS / HTTP) and tells you what to enter in VCF Installer / VCF Operations / SDDC Manager. |
+
+**Expert tools** menu: download history, a form for **every** `vcf-download-tool` command and option,
+live `--help` forms built from the tool on your VM, and the tool's log files (`log/vdt.log`).
 
 ## Security model
 
 * **VM credentials** go into the SSH handshake and are then discarded. The password is kept in
-  memory for `sudo` only if you tick the box. Nothing is written to disk, logs, ConfigMaps or Secrets.
-* **Activation code / token / proxy / SDDC / Ops passwords** stay in process memory for the browser
-  session. The tool only accepts these as files, so for each run they are written to a `0700` directory
-  on the VM with `0600` files, and deleted as soon as the command ends (also on cancel). On every login,
-  any leftovers from interrupted runs are purged.
+  memory for `sudo` only if you tick the box. It is never written to disk, logs, ConfigMaps or Secrets.
+* **Server-side memory** (`$DATA_DIR/profiles.json`, `0600`, on a PersistentVolume) keeps per VM + user:
+  address, port, user name, trusted host key, tool folder, download folder, proxy host/user, CEIP choice,
+  depot-web settings and the wizard's UI state. This is so you don't re-enter parameters after a
+  browser or pod restart.
+* **Activation code**: kept only if *Remember it* is ticked, encrypted with Fernet (AES-128-CBC + HMAC)
+  using `VCFW_SECRET_KEY` (a Kubernetes Secret generated once by `deploy.sh`). It is released only after a
+  successful SSH login as the same VM user. *Forget code* removes it.
+* **Proxy / SDDC / Ops passwords** stay in process memory for the browser session.
+* The tool only accepts secrets as files, so for each run they are written to a `0700` directory on the
+  VM with `0600` files and deleted as soon as the command ends (also on cancel). Leftovers from
+  interrupted runs are purged at login.
 * Sessions: random 256-bit ID in an `HttpOnly; SameSite=Strict; Secure` cookie, 30 min idle timeout.
-  All secrets are wiped on logout, timeout or pod shutdown.
 * Every value is validated (enums, version syntax, absolute paths, no control characters). Commands run as
   an argv list with `shlex` quoting, so nothing you type is pasted into a shell unquoted.
 * Anti-CSRF header on all mutating API calls; strict CSP (`self` only); `X-Frame-Options: DENY`.
 * Pod: non-root (uid 10001), read-only root FS, all capabilities dropped, seccomp `RuntimeDefault`,
   no service-account token, NetworkPolicy (ingress only from the ingress controller; egress only DNS + SSH).
 * Audit log (stdout) records who ran what; secrets are never logged.
-* Only non-secret preferences (tool folder, depot store, proxy host/user, CEIP, depot-web settings) are
-  saved, in `~/.vcf-wizzard/settings.json` (`0600`) on the VM.
 
 ## Deploy on MicroK8s (this machine)
 

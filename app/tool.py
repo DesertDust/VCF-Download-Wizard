@@ -9,7 +9,7 @@ import uuid
 from dataclasses import asdict, dataclass
 
 from .vcfdt.builder import BuiltCommand
-from .vcfdt.parsers import parse_depot_id, parse_help, parse_table, parse_version, strip_ansi
+from .vcfdt.parsers import parse_depot_id, parse_help, parse_registration_url, parse_table, parse_version, strip_ansi
 
 _JOB_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
 q = shlex.quote
@@ -227,12 +227,24 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
         return tree
 
     def generate_depot_id(self) -> dict:
+        """Return the Software Depot ID, creating one only if none exists yet.
+
+        Never regenerates: on 9.1.2 'configuration generate' with an existing ID asks
+        'Confirm Software depot ID regeneration. Current activation code will be invalidated (Y/N)?'.
+        So: 'configuration get --software-depot-id' first (9.1.2+), generate only when it has no ID.
+        """
         from .vcfdt.catalog import get_command
-        from .vcfdt.builder import build_command
-        res = self.run(build_command(get_command("configuration generate"), {}, secret_dir="/x"))
-        res["depot_id"] = parse_depot_id(res["output"])
-        urls = re.findall(r"https?://\S+", res["output"])
-        res["registration_url"] = urls[0].rstrip(".,") if urls else "https://vcf.broadcom.com/"
+        from .vcfdt.builder import build_command, build_raw
+        res = self.run(build_raw(["configuration", "get"], {"software-depot-id": True}, set(), secret_dir="/x"))
+        depot_id = parse_depot_id(res["output"]) if res["rc"] == 0 else None
+        created = False
+        if not depot_id:
+            res = self.run(build_command(get_command("configuration generate"), {}, secret_dir="/x"))
+            depot_id = parse_depot_id(res["output"]) if "regeneration" not in res["output"].lower() else None
+            created = bool(depot_id)
+        res["depot_id"] = depot_id
+        res["created"] = created
+        res["registration_url"] = parse_registration_url(res["output"]) or "https://vcf.broadcom.com/"
         return res
 
     def set_ceip(self, value: str) -> None:

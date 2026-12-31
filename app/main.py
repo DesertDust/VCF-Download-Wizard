@@ -500,7 +500,9 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         s = sess(request)
         res = s.tool.generate_depot_id()
         s.depot_id = res.get("depot_id")
-        audit.info("depot-id host=%s id=%s", s.host, s.depot_id)
+        if not s.depot_id:
+            res["hint"] = explain(res.get("output", ""))
+        audit.info("depot-id host=%s id=%s created=%s", s.host, s.depot_id, res.get("created"))
         return res
 
     @app.post("/api/auth/credentials")

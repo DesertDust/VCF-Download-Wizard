@@ -222,3 +222,13 @@ def test_purge_keeps_fresh_tmp_runs_of_other_sessions(svc):
     svc.purge_stale_secrets()
     assert fresh.exists()
     assert not old.exists()
+
+
+def test_existing_depot_id_is_read_not_regenerated(svc):
+    """9.1.2: 'generate' on an existing ID asks to regenerate (and would invalidate the activation code)."""
+    first = svc.generate_depot_id()["depot_id"]
+    again = svc.generate_depot_id()
+    assert again["depot_id"] == first
+    assert again["created"] is False
+    assert "regeneration" not in again["output"].lower()
+    assert again["registration_url"].startswith("https://vcf.broadcom.com/")

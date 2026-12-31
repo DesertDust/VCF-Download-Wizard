@@ -50,7 +50,7 @@ code, pre, .mono { font-family: "JetBrains Mono", "Fira Code", Consolas, monospa
 .menu-pop a:hover { background: var(--ink-3); }
 
 /* ---------------------------------------------------------------- stepper */
-.stepper { display: flex; justify-content: center; gap: 0; padding: 18px 16px 6px; overflow-x: auto; }
+.stepper { display: flex; justify-content: safe center; gap: 0; padding: 18px 16px 6px; overflow-x: auto; scrollbar-width: none; }
 .stepper ol { display: flex; list-style: none; margin: 0; padding: 0; gap: 0; }
 .stepper li { display: flex; align-items: center; }
 .stepper li + li::before { content: ""; width: 34px; height: 2px; background: var(--line); margin: 0 6px; }
@@ -87,7 +87,9 @@ p { margin: 8px 0; }
   font-size: 13px; font-weight: 800; flex: none; }
 
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
-.row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.row { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+/* buttons next to labelled fields line up with the inputs, not with the labels or hints */
+.row:has(> .field) > .btn { margin-top: 25px; }
 .row.top { align-items: flex-start; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 200px; flex: 1; }
 .field.small { flex: 0 0 120px; min-width: 100px; }
@@ -216,11 +218,16 @@ legend { color: var(--sky); padding: 0 6px; font-weight: 600; font-size: 12px; }
   border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner, .progress.indeterminate > div { animation: none; } }
-@media (max-width: 760px) {
-  .app-title, .conn { display: none; }
+@media (max-width: 1280px) {
   .stepper a .lbl { display: none; }
   .stepper li.current a .lbl { display: inline; }
-  .stepper li + li::before { width: 14px; }
+  .stepper li + li::before { width: 22px; }
+}
+@media (max-width: 760px) {
+  .app-title, .conn { display: none; }
+  .stepper li.current a .lbl { display: none; }
+  .stepper li + li::before { width: 12px; margin: 0 3px; }
+  .stepper a { padding: 2px; }
   .main { padding: 12px 14px 30px; }
   h1 { font-size: 22px; }
   .split { flex-direction: column; }

@@ -30,6 +30,9 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 const main = () => $("#main");
+// Element.append() renders null as the text "null": make conditional children (cond ? el : null) safe everywhere
+const _append = Element.prototype.append;
+Element.prototype.append = function (...nodes) { return _append.apply(this, nodes.flat(Infinity).filter(n => n !== null && n !== undefined && n !== false)); };
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
 async function api(method, path, body, opts = {}) {
@@ -145,6 +148,8 @@ function renderStepper(current) {
     ol.append(h("li", { class: cls }, a));
   });
   clear($("#stepper")).append(ol);
+  const cur = ol.querySelector("li.current");
+  if (cur && $("#stepper").scrollWidth > $("#stepper").clientWidth) cur.scrollIntoView({ block: "nearest", inline: "center" });
 }
 function renderChrome() {
   const s = state.session;
@@ -428,14 +433,22 @@ async function viewAccess() {
     return;
   }
 
-  // 1. Software Depot ID (generated automatically)
+  // 1. Software Depot ID (read from the tool; generated only if it has none - never regenerated)
+  const regLink = h("div", { class: "row" }, h("a", { class: "btn ghost", href: BROADCOM_LINKS.registration, target: "_blank", rel: "noopener noreferrer" }, "Open vcf.broadcom.com ↗"));
   const idBox = h("div", {}, h("p", { class: "muted" }, h("span", { class: "spinner" }), " Getting the Software Depot ID from the tool…"));
   async function loadId() {
     try {
-      if (!state.session.depot_id) { const r = await api("POST", "/api/auth/depot-id"); state.session.depot_id = r.depot_id; state.depotIdOut = r.output; }
+      if (!state.session.depot_id || !state.registerUrl) {
+        const r = await api("POST", "/api/auth/depot-id");
+        state.session.depot_id = r.depot_id; state.depotIdOut = r.output; state.depotIdHint = r.hint; state.registerUrl = r.registration_url;
+      }
       const id = state.session.depot_id;
       clear(idBox).append(id ? h("div", { class: "big-id" }, h("span", {}, id), h("button", { class: "btn small", onclick: () => copy(id) }, "Copy")) :
-        hintBox(null, state.depotIdOut));
+        hintBox(state.depotIdHint, state.depotIdOut));
+      if (id && state.registerUrl && /register/.test(state.registerUrl)) {
+        clear(regLink).append(h("a", { class: "btn", href: state.registerUrl, target: "_blank", rel: "noopener noreferrer" }, "Register this ID on Broadcom ↗"),
+          h("span", { class: "muted small-text", style: "align-self:center" }, "opens the registration page with the ID filled in"));
+      }
     } catch (e) { clear(idBox).append(hintBox(e.data && e.data.hint, e.message)); }
   }
   // 3. activation code
@@ -448,11 +461,16 @@ async function viewAccess() {
     if (!val.value.trim()) throw new Error("Paste the activation code first");
     const kind = isToken.checked ? "token" : "activation";
     const r = await api("POST", "/api/auth/credentials", { kind, value: val.value.trim(), remember: remember.checked });
-    val.value = ""; state.session.credential = { set: true, kind, remembered: r.remembered };
-    renderStepper("access");
+    state.session.credential = { set: true, kind, remembered: r.remembered };
     const v = await api("POST", "/api/auth/verify");
-    if (!v.ok) { clear(res).append(hintBox(v.hint, v.output)); return; }
-    state.replaceCode = false; toast("✓ Broadcom accepted the activation code"); go("folder");
+    if (!v.ok) {
+      // a code Broadcom rejected must not stay saved (or the step would look done)
+      if (!v.hint || /activation code|token/i.test(v.hint.title)) {
+        await api("DELETE", "/api/auth/credentials"); state.session.credential = { set: false };
+      }
+      clear(res).append(hintBox(v.hint, v.output)); renderStepper("access"); return;
+    }
+    val.value = ""; state.replaceCode = false; toast("✓ Broadcom accepted the activation code"); go("folder");
   }, "Checking with Broadcom…")));
   val.addEventListener("keydown", e => { if (e.key === "Enter") save.click(); });
 
@@ -466,7 +484,7 @@ async function viewAccess() {
         h("li", {}, "Top-left: select the tenant / Site ID that holds your VCF entitlement."),
         h("li", {}, "Go to ", h("b", {}, "Software Depot Registrations → New Registration"), " and paste the ID above."),
         h("li", {}, "Copy the ", h("b", {}, "activation code"), " it shows you.")),
-      h("a", { class: "btn ghost", href: BROADCOM_LINKS.registration, target: "_blank", rel: "noopener noreferrer" }, "Open vcf.broadcom.com ↗")))),
+      regLink))),
     card(h("div", { class: "sub" }, h("span", { class: "num" }, "3"), h("div", { class: "body" },
       h("h2", {}, "Paste the activation code"),
       field("Activation code", val),
@@ -711,7 +729,8 @@ async function viewProgress() {
       stEl.textContent = { running: "Downloading", starting: "Starting", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Interrupted" }[s.state] || s.state;
       if (pcts.length) { bar.classList.remove("indeterminate"); const p = Math.min(100, parseFloat(pcts[pcts.length - 1][1])); bar.firstChild.style.width = p + "%"; pctEl.textContent = Math.round(p) + "%"; }
       const end = s.finished ? Date.parse(s.finished) : Date.now();
-      const secs = Math.max(0, Math.round((end - started) / 1000));
+      const begin = s.started ? Date.parse(s.started) : started;
+      const secs = Math.max(0, Math.round((end - begin) / 1000));
       elapsed.textContent = isNaN(secs) ? "" : (running ? "running for " : "took ") + (secs >= 60 ? `${Math.floor(secs / 60)} min ` : "") + `${secs % 60} s`;
       cancel.hidden = !running;
       if (!running) {
