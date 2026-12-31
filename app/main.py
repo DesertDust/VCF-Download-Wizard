@@ -1,0 +1,665 @@
+"""VCF Download Wizzard - FastAPI application.
+
+Copyright (c) ICTBIT. All rights reserved. Proprietary - see LICENSE.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shlex
+import time
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Callable
+
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import __version__
+from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
+from .remote import RemoteError, SSHRemote, scan_host_key
+from .sessions import Session, SessionStore
+from .tool import ToolError, ToolService
+from .vcfdt.builder import BuildError, build_command, build_raw
+from .vcfdt.catalog import CATALOG, catalog_dict
+from .vcfdt.parsers import strip_ansi
+
+APP_NAME = "VCF Download Wizzard"
+COOKIE = "vcfw_sid"
+STATIC = Path(__file__).parent / "static"
+log = logging.getLogger("vcfw")
+audit = logging.getLogger("vcfw.audit")
+q = shlex.quote
+
+SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "proxy_https", "ceip",
+                 "depot_web"}
+_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_FILENAME = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+
+
+# ------------------------------------------------------------------ models
+class ScanIn(BaseModel):
+    host: str
+    port: int = 22
+
+
+class LoginIn(BaseModel):
+    host: str
+    port: int = 22
+    username: str
+    password: str | None = None
+    private_key: str | None = None
+    key_passphrase: str | None = None
+    fingerprint: str | None = None
+    use_password_for_sudo: bool = True
+
+
+class FolderIn(BaseModel):
+    folder: str
+
+
+class ExtractIn(BaseModel):
+    tarball: str
+    dest: str
+
+
+class CredIn(BaseModel):
+    kind: str = Field(pattern="^(activation|token)$")
+    value: str
+
+
+class RunIn(BaseModel):
+    command: str
+    values: dict = {}
+    background: bool | None = None
+    title: str | None = None
+
+
+class RawIn(BaseModel):
+    path: list[str]
+    values: dict = {}
+    secret_names: list[str] = []
+    background: bool = False
+
+
+class DownloadIn(BaseModel):
+    kind: str = Field(default="binaries", pattern="^(binaries|artifacts)$")
+    ids: list[str]
+    depot_store: str | None = None
+
+
+class DepotWebIn(BaseModel):
+    server_name: str
+    ip: str
+    depot_root: str
+    mode: str = "https-basic"
+    username: str = "vcfdepot"
+    port: int | None = None
+    basic_password: str | None = None
+    sudo_password: str | None = None
+    cert_pem: str | None = None
+    key_pem: str | None = None
+    regenerate_cert: bool = False
+
+
+class CaIn(BaseModel):
+    pem: str
+    alias: str = "vcfw-proxy-ca"
+
+
+# ------------------------------------------------------------------ app factory
+def _default_factory(**kw):
+    return SSHRemote(**kw)
+
+
+def create_app(remote_factory: Callable | None = None, scan: Callable | None = None,
+               idle_timeout: float | None = None) -> FastAPI:
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    store = SessionStore(idle_timeout=idle_timeout or float(os.environ.get("SESSION_IDLE_SECONDS", "1800")))
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        store.close_all()  # wipe in-memory secrets and close SSH sessions on shutdown
+
+    app = FastAPI(title=APP_NAME, version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
+    factory = remote_factory or _default_factory
+    scanner = scan or scan_host_key
+    secure_cookie = os.environ.get("COOKIE_SECURE", "auto")
+    app.state.store = store
+
+    # ---------------------------------------------------------- middleware
+    @app.middleware("http")
+    async def security(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.headers.get("x-wizzard") != "1":
+                return JSONResponse({"detail": "missing anti-CSRF header"}, status_code=403)
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if request.url.path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.exception_handler(ToolError)
+    async def _tool_err(_, exc: ToolError):
+        return JSONResponse({"detail": str(exc), "tarballs": exc.tarballs}, status_code=400)
+
+    @app.exception_handler(BuildError)
+    async def _build_err(_, exc: BuildError):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(DepotWebError)
+    async def _dw_err(_, exc: DepotWebError):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(RemoteError)
+    async def _remote_err(_, exc: RemoteError):
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+
+    # ---------------------------------------------------------- helpers
+    def sess(request: Request) -> Session:
+        s = store.get(request.cookies.get(COOKIE))
+        if not s:
+            raise HTTPException(401, "Not connected - log in to a VM first")
+        return s
+
+    def save_settings(s: Session) -> None:
+        try:
+            s.tool._mkprivate(s.tool.workdir)
+            s.remote.write_file(f"{s.tool.workdir}/settings.json", json.dumps(s.settings, indent=2), 0o600)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not persist settings: %s", exc)
+
+    def load_settings(s: Session) -> None:
+        raw = s.remote.read_bytes(f"{s.tool.workdir}/settings.json")
+        try:
+            data = json.loads(raw or b"{}")
+            s.settings = {k: v for k, v in data.items() if k in SETTINGS_KEYS}
+        except json.JSONDecodeError:
+            s.settings = {}
+
+    def session_view(s: Session) -> dict:
+        return {
+            "host": s.host, "username": s.username, "connected_at": s.created,
+            "tool": s.tool.info_dict(), "settings": s.settings, "depot_id": s.depot_id,
+            "credential": {"set": bool(s.depot_credential), "kind": s.depot_credential_kind},
+            "sudo_password_in_memory": bool(s.sudo_password),
+            "proxy_password_in_memory": bool(s.proxy_password),
+        }
+
+    def inject(cmd, values: dict, s: Session) -> dict:
+        v = {k: val for k, val in (values or {}).items()}
+        names = {o.name for o in cmd.options}
+        code_opt, tok_opt = "depot-download-activation-code-file", "depot-download-token-file"
+        has_auth = names & {code_opt, tok_opt}
+        if has_auth and not (v.get(code_opt) or v.get(tok_opt)):
+            if not s.depot_credential:
+                raise HTTPException(400, "No activation code / download token set - complete the Authentication step")
+            if s.depot_credential_kind == "activation" and code_opt in names:
+                v[code_opt] = s.depot_credential
+            elif s.depot_credential_kind == "token" and tok_opt in names:
+                v[tok_opt] = s.depot_credential
+            elif s.depot_credential_kind == "token":
+                raise HTTPException(400, f"'{cmd.key}' only accepts an activation code (download tokens are not "
+                                         "supported) - register the software depot ID and enter the activation code")
+            else:
+                v[code_opt] = s.depot_credential
+        if "depot-store" in names and not v.get("depot-store") and s.settings.get("depot_store"):
+            opt = cmd.option("depot-store")
+            # `depot ...` commands accept --depot-store OR --depot-file, so only auto-fill required ones
+            if opt.required or not cmd.key.startswith("depot "):
+                v["depot-store"] = s.settings["depot_store"]
+        if "proxy-server" in names and not v.get("proxy-server") and s.settings.get("proxy_server"):
+            v["proxy-server"] = s.settings["proxy_server"]
+            if s.settings.get("proxy_https"):
+                v["proxy-https"] = True
+            if s.settings.get("proxy_user"):
+                v["proxy-user"] = s.settings["proxy_user"]
+                if s.proxy_password:
+                    v["proxy-user-password-file"] = s.proxy_password
+        if "ceip" in names and not v.get("ceip") and s.settings.get("ceip") in ("ENABLE", "DISABLE"):
+            v["ceip"] = s.settings["ceip"]
+        return v
+
+    def run_or_start(s: Session, cmd, values: dict, background: bool | None, title: str | None):
+        built = build_command(cmd, inject(cmd, values, s), secret_dir="/pending")
+        bg = cmd.long_running if background is None else background
+        audit.info("host=%s user=%s run=%s bg=%s", s.host, s.username, built.display, bg)
+        if bg:
+            jid = s.tool.start_job(built, title=title or cmd.key, key=cmd.key)
+            return {"job_id": jid, "display": built.display}
+        return s.tool.run(built)
+
+    def run_sudo_script(s: Session, script: str, files: dict[str, str], sudo_password: str | None,
+                        run_dir: str, timeout: float = 1800) -> dict:
+        s.tool._mkprivate(run_dir)
+        try:
+            for p, c in files.items():
+                s.remote.write_file(p, c, 0o600)
+            s.remote.write_file(f"{run_dir}/setup.sh", script, 0o700)
+            pw = sudo_password or s.sudo_password
+            check = s.remote.run("sudo -n true 2>/dev/null && echo yes || echo no", timeout=20).out.strip()
+            if check == "yes":
+                r = s.remote.run(f"sudo -n bash {q(run_dir + '/setup.sh')} 2>&1", timeout=timeout)
+            elif pw:
+                r = s.remote.run(f"sudo -S -p '' bash {q(run_dir + '/setup.sh')} 2>&1", timeout=timeout,
+                                 stdin=(pw + "\n").encode())
+            else:
+                raise HTTPException(400, "sudo needs a password - enter the sudo password for this VM")
+            return {"rc": r.rc, "output": strip_ansi(r.out + r.err)}
+        finally:
+            s.remote.run(f"rm -rf {q(run_dir)}", timeout=30)
+
+    # ---------------------------------------------------------- public endpoints
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/api/ready")
+    def ready():
+        return {"status": "ready", "sessions": store.count()}
+
+    @app.get("/api/meta")
+    def meta():
+        return {"name": APP_NAME, "version": __version__, "vendor": "ICTBIT", "vendor_url": "https://www.ictbit.com",
+                "catalog": catalog_dict(),
+                "registration_portal": "https://vcf.broadcom.com/"}
+
+    @app.post("/api/ssh/scan")
+    def ssh_scan(body: ScanIn):
+        try:
+            return scanner(body.host.strip(), body.port)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"Cannot reach SSH on {body.host}:{body.port} - {exc}") from exc
+
+    @app.post("/api/session")
+    def login(body: LoginIn, response: Response, request: Request):
+        if not body.password and not body.private_key:
+            raise HTTPException(400, "Enter a password or a private key")
+        if not body.fingerprint:
+            raise HTTPException(400, "Host key fingerprint is required - check and confirm the host key first")
+        remote = factory(host=body.host.strip(), port=body.port, username=body.username.strip(),
+                         password=body.password, private_key=body.private_key,
+                         key_passphrase=body.key_passphrase, expected_fingerprint=body.fingerprint)
+        tool = ToolService(remote)
+        s = store.create(remote, tool, body.host.strip(), body.username.strip())
+        if body.use_password_for_sudo and body.password:
+            s.sudo_password = body.password
+        audit.info("login host=%s user=%s", s.host, s.username)
+        try:
+            load_settings(s)
+            tool.purge_stale_secrets()
+            if s.settings.get("tool_folder"):
+                try:
+                    tool.locate(s.settings["tool_folder"])
+                except ToolError:
+                    pass
+            env = tool.env_report()
+        except Exception:
+            store.destroy(s.id)  # don't leave an orphaned SSH session behind
+            raise
+        secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        if secure_cookie in ("true", "false"):
+            secure = secure_cookie == "true"
+        response.set_cookie(COOKIE, s.id, httponly=True, samesite="strict", secure=secure, path="/")
+        return {**session_view(s), "env": env}
+
+    # ---------------------------------------------------------- session endpoints
+    @app.get("/api/session")
+    def get_session(request: Request):
+        return session_view(sess(request))
+
+    @app.delete("/api/session")
+    def logout(request: Request, response: Response):
+        sid = request.cookies.get(COOKIE)
+        s = store.get(sid)
+        if s:
+            audit.info("logout host=%s user=%s", s.host, s.username)
+        store.destroy(sid)
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/settings")
+    def get_settings(request: Request):
+        return sess(request).settings
+
+    @app.put("/api/settings")
+    def put_settings(request: Request, body: dict = Body(...)):
+        s = sess(request)
+        for k, v in body.items():
+            if k == "proxy_password":
+                s.proxy_password = v or None
+                continue
+            if k not in SETTINGS_KEYS:
+                raise HTTPException(400, f"unknown setting {k}")
+            if k == "depot_store" and v and not str(v).startswith("/"):
+                raise HTTPException(400, "depot store must be an absolute path")
+            s.settings[k] = v
+        save_settings(s)
+        return {**s.settings, "proxy_password_in_memory": bool(s.proxy_password)}
+
+    @app.get("/api/env")
+    def env(request: Request):
+        return sess(request).tool.env_report()
+
+    # ---------------------------------------------------------- tool
+    @app.post("/api/tool/locate")
+    def locate(body: FolderIn, request: Request):
+        s = sess(request)
+        info = s.tool.locate(body.folder)
+        s.settings["tool_folder"] = info.root
+        if s.settings.get("ceip") in ("ENABLE", "DISABLE"):
+            s.tool.set_ceip(s.settings["ceip"])
+        save_settings(s)
+        return {"tool": s.tool.info_dict()}
+
+    @app.get("/api/tool/browse")
+    def browse(request: Request, path: str = "~"):
+        s = sess(request)
+        if re.search(r"[\x00-\x1f]", path):
+            raise HTTPException(400, "bad path")
+        p = path if path.startswith("/") else s.remote.home
+        r = s.remote.run(f"cd {q(p)} 2>/dev/null && pwd && ls -1Ap 2>/dev/null | head -500", timeout=20)
+        lines = r.out.splitlines()
+        if not lines:
+            raise HTTPException(404, "folder not found")
+        return {"path": lines[0], "entries": lines[1:]}
+
+    @app.post("/api/tool/extract")
+    def extract(body: ExtractIn, request: Request):
+        s = sess(request)
+        root = s.tool.extract(body.tarball, body.dest)
+        info = s.tool.locate(root)
+        s.settings["tool_folder"] = info.root
+        save_settings(s)
+        return {"tool": s.tool.info_dict()}
+
+    @app.post("/api/tool/upload")
+    def upload(request: Request, dest: str = Form(...), file: UploadFile = File(...)):
+        s = sess(request)
+        name = os.path.basename(file.filename or "")
+        if not _FILENAME.match(name) or not dest.startswith("/"):
+            raise HTTPException(400, "invalid file name or destination (absolute path required)")
+        r = s.remote.run(f"mkdir -p {q(dest)}", timeout=20)
+        if r.rc != 0:
+            raise HTTPException(400, r.output)
+        target = f"{dest.rstrip('/')}/{name}"
+        n = s.remote.write_stream(target, file.file, 0o644)
+        audit.info("upload host=%s file=%s bytes=%d", s.host, target, n)
+        return {"path": target, "bytes": n}
+
+    @app.get("/api/tool/help")
+    def tool_help(request: Request, cmd: str = ""):
+        return sess(request).tool.help(cmd.split())
+
+    @app.get("/api/tool/help-tree")
+    def tool_help_tree(request: Request):
+        return sess(request).tool.help_tree()
+
+    @app.post("/api/tool/ceip")
+    def ceip(request: Request, body: dict = Body(...)):
+        s = sess(request)
+        value = body.get("value")
+        s.tool.set_ceip(value)
+        s.settings["ceip"] = value
+        save_settings(s)
+        return {"ceip": value}
+
+    # ---------------------------------------------------------- authentication
+    @app.post("/api/auth/depot-id")
+    def depot_id(request: Request):
+        s = sess(request)
+        res = s.tool.generate_depot_id()
+        s.depot_id = res.get("depot_id")
+        audit.info("depot-id host=%s id=%s", s.host, s.depot_id)
+        return res
+
+    @app.post("/api/auth/credentials")
+    def set_cred(body: CredIn, request: Request):
+        s = sess(request)
+        v = body.value.strip()
+        if not v or "\n" in v or len(v) > 4096:
+            raise HTTPException(400, "Enter the activation code / token as a single line")
+        s.depot_credential, s.depot_credential_kind = v, body.kind
+        audit.info("credential-set host=%s kind=%s", s.host, body.kind)
+        return {"set": True, "kind": body.kind}
+
+    @app.delete("/api/auth/credentials")
+    def clear_cred(request: Request):
+        s = sess(request)
+        s.depot_credential = s.depot_credential_kind = None
+        return {"set": False}
+
+    @app.post("/api/auth/verify")
+    def verify(request: Request):
+        s = sess(request)
+        cmd = CATALOG["releases list"]
+        res = run_or_start(s, cmd, {}, False, None)
+        ok = res["rc"] == 0 and not re.search(r"(?i)(authentication failed|unauthori[sz]ed|invalid (activation|token))",
+                                              res["output"])
+        return {"ok": ok, **res}
+
+    # ---------------------------------------------------------- run commands
+    @app.get("/api/catalog")
+    def catalog():
+        return catalog_dict()
+
+    @app.post("/api/run")
+    def run(body: RunIn, request: Request):
+        s = sess(request)
+        cmd = CATALOG.get(body.command)
+        if not cmd:
+            raise HTTPException(404, f"unknown command {body.command}")
+        return run_or_start(s, cmd, body.values, body.background, body.title)
+
+    @app.post("/api/run-raw")
+    def run_raw(body: RawIn, request: Request):
+        s = sess(request)
+        values = dict(body.values)
+        secret_names = set(body.secret_names)
+        if s.depot_credential and body.path:
+            live = {o["name"] for o in s.tool.help(body.path).get("options", [])}
+            code_opt, tok_opt = "depot-download-activation-code-file", "depot-download-token-file"
+            want = code_opt if s.depot_credential_kind == "activation" else tok_opt
+            if want in live and not (values.get(code_opt) or values.get(tok_opt)):
+                values[want] = s.depot_credential
+                secret_names.add(want)
+        built = build_raw(body.path, values, secret_names, secret_dir="/pending")
+        audit.info("host=%s user=%s run-raw=%s bg=%s", s.host, s.username, built.display, body.background)
+        if body.background:
+            return {"job_id": s.tool.start_job(built, title=" ".join(body.path) + " (advanced)",
+                                               key=" ".join(body.path)), "display": built.display}
+        return s.tool.run(built)
+
+    @app.post("/api/downloads/start")
+    def start_downloads(body: DownloadIn, request: Request):
+        s = sess(request)
+        if not body.ids or not all(_ID.match(i) for i in body.ids):
+            raise HTTPException(400, "select at least one valid bundle ID")
+        cmd = CATALOG[f"{body.kind} download"]
+        values = {"id": ",".join(body.ids)}
+        if body.depot_store:
+            values["depot-store"] = body.depot_store
+        if not (values.get("depot-store") or s.settings.get("depot_store")):
+            raise HTTPException(400, "Set the depot store folder first (Depot step)")
+        return run_or_start(s, cmd, values, True, f"Download {len(body.ids)} {body.kind} bundle(s)")
+
+    # ---------------------------------------------------------- jobs
+    @app.get("/api/jobs")
+    def jobs(request: Request):
+        return {"jobs": sess(request).tool.list_jobs()}
+
+    @app.get("/api/jobs/{jid}")
+    def job(jid: str, request: Request):
+        return sess(request).tool.job_status(jid)
+
+    @app.get("/api/jobs/{jid}/log")
+    def job_log(jid: str, request: Request, offset: int = 0):
+        return sess(request).tool.job_log(jid, offset)
+
+    @app.post("/api/jobs/{jid}/cancel")
+    def job_cancel(jid: str, request: Request):
+        s = sess(request)
+        s.tool.cancel_job(jid)
+        audit.info("cancel host=%s job=%s", s.host, jid)
+        return {"ok": True}
+
+    @app.delete("/api/jobs/{jid}")
+    def job_delete(jid: str, request: Request):
+        sess(request).tool.delete_job(jid)
+        return {"ok": True}
+
+    @app.get("/api/tool/logs")
+    def tool_logs(request: Request, name: str = "vcf-download-tool.log", offset: int = -65536):
+        s = sess(request)
+        info = s.tool._require()
+        if not _FILENAME.match(name):
+            raise HTTPException(400, "bad log name")
+        r = s.remote.run(f"cd {q(info.root)} && ls -1 logs 2>/dev/null; ls -1 bin/logs 2>/dev/null", timeout=20)
+        files = sorted(set(l for l in r.out.splitlines() if l.strip()))
+        path = None
+        for base in (f"{info.root}/logs", f"{info.bin_dir}/logs"):
+            if s.remote.run(f"test -f {q(base + '/' + name)}", timeout=10).rc == 0:
+                path = f"{base}/{name}"
+                break
+        data = ""
+        if path:
+            size = int(s.remote.run(f"stat -c %s {q(path)}", timeout=10).out.strip() or 0)
+            start = max(0, size + offset) if offset < 0 else offset
+            data = strip_ansi(s.remote.read_bytes(path, start, 512 * 1024).decode(errors="replace"))
+        return {"files": files, "name": name, "data": data}
+
+    # ---------------------------------------------------------- depot store + web server
+    @app.get("/api/depot/usage")
+    def depot_usage(request: Request, store_path: str | None = None):
+        s = sess(request)
+        p = store_path or s.settings.get("depot_store")
+        if not p:
+            raise HTTPException(400, "depot store not set")
+        return s.tool.depot_usage(p)
+
+    @app.post("/api/depot/create")
+    def depot_create(request: Request, body: dict = Body(...)):
+        s = sess(request)
+        p = str(body.get("path", ""))
+        if not p.startswith("/") or re.search(r"[\x00-\x1f]", p):
+            raise HTTPException(400, "absolute path required")
+        r = s.remote.run(f"mkdir -p {q(p)} 2>&1 && test -w {q(p)}", timeout=20)
+        if r.rc != 0:
+            sudo_pw = body.get("sudo_password") or s.sudo_password
+            run_dir = f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}"
+            script = (f"set -e; mkdir -p {q(p)}; chown {q(s.username)}: {q(p)}; chmod 2775 {q(p)}; "
+                      f"echo created {q(p)}\n")
+            res = run_sudo_script(s, script, {}, sudo_pw, run_dir, timeout=60)
+            if res["rc"] != 0:
+                raise HTTPException(400, f"Could not create {p}: {res['output']}")
+        s.settings["depot_store"] = p
+        save_settings(s)
+        return s.tool.depot_usage(p)
+
+    def _dw_cfg(body: DepotWebIn, s: Session) -> DepotWebConfig:
+        return DepotWebConfig(server_name=body.server_name.strip(), ip=body.ip.strip(),
+                              depot_root=body.depot_root.strip(), mode=body.mode, username=body.username.strip(),
+                              owner=s.username, custom_cert=bool(body.cert_pem and body.key_pem), port=body.port)
+
+    @app.post("/api/depot-web/preview")
+    def dw_preview(body: DepotWebIn, request: Request):
+        s = sess(request)
+        c = _dw_cfg(body, s)
+        return {"nginx_conf": render_nginx_conf(c), "url": c.url}
+
+    @app.post("/api/depot-web/apply")
+    def dw_apply(body: DepotWebIn, request: Request):
+        s = sess(request)
+        c = _dw_cfg(body, s)
+        if c.mode == "https-basic" and not body.basic_password:
+            raise HTTPException(400, "Enter a password for the depot basic-auth user")
+        run_dir = f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}"
+        sd = f"{run_dir}/secrets"
+        s.tool._mkprivate(sd)
+        files = {}
+        if body.basic_password:
+            files[f"{sd}/basic-auth-password"] = body.basic_password
+        if c.custom_cert:
+            files[f"{sd}/server.crt"] = body.cert_pem
+            files[f"{sd}/server.key"] = body.key_pem
+        script = render_setup_script(c, secret_dir=sd)
+        if body.regenerate_cert:
+            script = script.replace("set -euo pipefail", "set -euo pipefail\nREGENERATE_CERT=1", 1)
+        audit.info("depot-web-apply host=%s url=%s mode=%s", s.host, c.url, c.mode)
+        res = run_sudo_script(s, script, files, body.sudo_password, run_dir)
+        out = res["output"]
+        cert = out.split("-----CERT-----", 1)[1].strip() if "-----CERT-----" in out else None
+        fp = re.search(r"CERT_SHA256=(\S+)", out)
+        if res["rc"] == 0:  # only remember a configuration that actually got applied
+            s.settings["depot_web"] = {"server_name": c.server_name, "ip": c.ip, "depot_root": c.depot_root,
+                                       "mode": c.mode, "username": c.username, "port": c.port, "url": c.url}
+            if not s.settings.get("depot_store"):
+                s.settings["depot_store"] = c.depot_root
+            save_settings(s)
+        return {"rc": res["rc"], "output": out.split("-----CERT-----")[0], "url": c.url,
+                "certificate_pem": cert, "certificate_sha256": fp.group(1) if fp else None,
+                "username": c.username if c.mode == "https-basic" else None}
+
+    @app.post("/api/depot-web/test")
+    def dw_test(request: Request, body: dict = Body(default={})):
+        s = sess(request)
+        dw = s.settings.get("depot_web") or {}
+        url = dw.get("url")
+        if not url:
+            raise HTTPException(400, "depot web server not configured")
+        r = s.remote.run(f"curl -sk -o /dev/null -w '%{{http_code}}' {q(url + '/')} ; echo; "
+                         f"curl -sk -o /dev/null -w '%{{http_code}}' {q(url + '/PROD/COMP/')}", timeout=30)
+        codes = r.out.split()
+        return {"url": url, "root_status": codes[0] if codes else None,
+                "comp_status": codes[1] if len(codes) > 1 else None}
+
+    # ---------------------------------------------------------- proxy CA
+    @app.post("/api/proxy/ca")
+    def proxy_ca(body: CaIn, request: Request):
+        s = sess(request)
+        info = s.tool._require()
+        if "BEGIN CERTIFICATE" not in body.pem or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", body.alias):
+            raise HTTPException(400, "paste a PEM certificate; alias may contain letters, digits, . _ -")
+        run_dir = f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}"
+        s.tool._mkprivate(run_dir)
+        try:
+            s.remote.write_file(f"{run_dir}/ca.pem", body.pem, 0o600)
+            r = s.remote.run(f"""root={q(info.root)}
+kt=$(find "$root" -type f -name keytool -path '*bin*' 2>/dev/null | head -1)
+ca=$(find "$root" -type f -name cacerts 2>/dev/null | head -1)
+[ -z "$kt" ] && kt=$(command -v keytool)
+[ -z "$kt" ] || [ -z "$ca" ] && {{ echo "keytool or cacerts not found under $root"; exit 2; }}
+"$kt" -importcert -noprompt -trustcacerts -alias {q(body.alias)} -file {q(run_dir + '/ca.pem')} \
+  -keystore "$ca" -storepass changeit 2>&1""", timeout=60)
+        finally:
+            s.remote.run(f"rm -rf {q(run_dir)}", timeout=20)
+        return {"rc": r.rc, "output": r.output}
+
+    # ---------------------------------------------------------- static UI
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return FileResponse(STATIC / "brand" / "favicon.svg", media_type="image/svg+xml")
+
+    return app
+
+
+app = create_app() if os.environ.get("VCFW_NO_AUTOAPP") != "1" else None

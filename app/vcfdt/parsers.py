@@ -1,0 +1,165 @@
+"""Parsers for vcf-download-tool console output.
+
+The tool's exact output format varies between builds, so every parser is
+tolerant and the GUI always shows the raw output next to the parsed view.
+"""
+from __future__ import annotations
+
+import re
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_OPT = re.compile(
+    r"^\s*(?P<req>\*\s+)?(?:\\\*\s+)?(?:(?P<short>-[A-Za-z]),\s*)?(?P<long>--[A-Za-z0-9][\w-]*)"
+    r"(?P<val>=<[^>]*>|=\S*|\s<[^>]+>)?(?:\s+(?P<desc>\S.*))?$"
+)
+_GROUP = re.compile(r"^(\[[A-Z_]+\].*|[A-Z][^:]{2,60}:)\s*$")
+_CHOICES = re.compile(r"Valid values:\s*([A-Za-z0-9_, |]+)")
+_SECRET_HINT = re.compile(r"(password|token|activation-code)", re.I)
+_VERSION = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+\.\d+(?:\.\d+)*)(?![\d.])")
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_DEPOT_ID = re.compile(r"(?i)depot[\s_-]*id\s*[:=]?\s*\n?\s*([A-Za-z0-9][A-Za-z0-9-]{7,})")
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI.sub("", text or "")
+
+
+def parse_version(text: str) -> str | None:
+    m = _VERSION.search(strip_ansi(text))
+    return m.group(1) if m else None
+
+
+def parse_depot_id(text: str) -> str | None:
+    t = strip_ansi(text)
+    m = _DEPOT_ID.search(t)
+    if m:
+        return m.group(1)
+    m = _UUID.search(t)
+    return m.group(0) if m else None
+
+
+def parse_help(text: str) -> dict:
+    """Parse picocli-style help into {usage, description, options[], commands[]}."""
+    lines = strip_ansi(text).splitlines()
+    options: list[dict] = []
+    commands: list[str] = []
+    usage, desc_lines = "", []
+    group = "Options"
+    cur: dict | None = None
+    section = None
+    for raw in lines:
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            cur = None
+            if section == "commands":
+                section = None
+            continue
+        if stripped.lower().startswith("usage:"):
+            section = "usage"
+            usage = stripped[6:].strip()
+            continue
+        if section == "usage" and not stripped.startswith("-") and not stripped.lower().startswith(
+                ("description:", "commands:")) and not _OPT.match(line) and usage == "":
+            usage = stripped
+            continue
+        if stripped.lower() == "description:":
+            section = "description"
+            continue
+        if stripped.lower() == "commands:":
+            section = "commands"
+            continue
+        if section == "commands":
+            m = re.match(r"^\s+([a-z][\w-]*)(\s{2,}.*)?$", line)
+            if m:
+                commands.append(m.group(1))
+                continue
+            section = None
+        m = _OPT.match(line)
+        if m and (raw.startswith(" ") or raw.startswith("*") or raw.startswith("-") or raw.startswith("\\")):
+            section = "options"
+            name = m.group("long")[2:]
+            val = m.group("val")
+            cur = {
+                "name": name, "short": m.group("short"), "takes_value": bool(val),
+                "metavar": (val or "").strip(" =<>") or None, "required_in_group": bool(m.group("req")),
+                "help": (m.group("desc") or "").strip(), "group": group,
+                "secret": bool(name.endswith("-file") and _SECRET_HINT.search(name)),
+                "choices": [],
+            }
+            if name not in ("help", "version"):
+                options.append(cur)
+            continue
+        if _GROUP.match(stripped) and not raw.startswith(" "):
+            group = stripped.rstrip(":").strip()
+            cur = None
+            section = "options"
+            continue
+        if cur is not None and raw.startswith(" "):
+            cur["help"] = (cur["help"] + " " + stripped).strip()
+            continue
+        if section == "description":
+            desc_lines.append(stripped)
+    for o in options:
+        cm = _CHOICES.search(o["help"])
+        if cm:
+            o["choices"] = [c.strip() for c in re.split(r"[,|]", cm.group(1)) if c.strip()]
+    return {"usage": usage, "description": " ".join(desc_lines), "options": options, "commands": commands}
+
+
+def _split_pipe(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def parse_table(text: str) -> dict:
+    """Extract the first table (ASCII box or column-aligned) from tool output."""
+    lines = [l.rstrip() for l in strip_ansi(text).splitlines()]
+
+    # ASCII box / pipe table
+    pipe = [l for l in lines if l.strip().startswith("|") and l.strip().endswith("|")]
+    if len(pipe) >= 2:
+        header = _split_pipe(pipe[0])
+        rows = []
+        for l in pipe[1:]:
+            cells = _split_pipe(l)
+            if cells == header:
+                continue
+            cells += [""] * (len(header) - len(cells))
+            rows.append(dict(zip(header, cells)))
+        return {"columns": header, "rows": rows}
+
+    # Column aligned with a dashed underline row
+    for i in range(1, len(lines)):
+        dash = lines[i]
+        if dash.strip() and re.fullmatch(r"[\s-]+", dash) and dash.count("-") >= 2 and len(dash.split()) >= 2:
+            starts = [m.start() for m in re.finditer(r"-+", dash)]
+            header_line = lines[i - 1]
+            return _slice_rows(header_line, starts, lines[i + 1:])
+
+    # Header detected by well-known column names, split by 2+ spaces
+    for i, l in enumerate(lines):
+        if re.match(r"^\s*(Component|Name|Bundle|Release|Product|Version)\b", l) and len(re.split(r"\s{2,}", l.strip())) >= 2:
+            starts = [m.start() for m in re.finditer(r"(?:(?<=\s\s)|^)\S", l)]
+            return _slice_rows(l, starts, lines[i + 1:])
+    return {"columns": [], "rows": []}
+
+
+def _slice_rows(header_line: str, starts: list[int], body: list[str]) -> dict:
+    def cut(line: str) -> list[str]:
+        out = []
+        for j, s in enumerate(starts):
+            e = starts[j + 1] if j + 1 < len(starts) else None
+            out.append(line[s:e].strip() if e else line[s:].strip())
+        return out
+
+    cols = cut(header_line)
+    rows = []
+    for l in body:
+        if not l.strip():
+            if rows:
+                break
+            continue
+        if re.fullmatch(r"[\s\-=+]+", l):
+            continue
+        rows.append(dict(zip(cols, cut(l))))
+    return {"columns": cols, "rows": rows}

@@ -1,0 +1,158 @@
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.remote import LocalRemote
+
+FAKE_ROOT = Path(__file__).parent / "fake_vcfdt" / "vcf-download-tool-9.1.1.0200.25801073"
+H = {"X-Wizzard": "1"}
+
+
+@pytest.fixture()
+def client(tmp_path):
+    def factory(**kw):
+        assert kw["password"] == "pw"  # credentials reach the factory once...
+        return LocalRemote(home=str(tmp_path / "home"))
+    app = create_app(remote_factory=factory, scan=lambda host, port: {"type": "ssh-ed25519",
+                                                                       "fingerprint": "SHA256:abc"})
+    with TestClient(app) as c:
+        yield c
+
+
+def login(c):
+    r = c.post("/api/session", json={"host": "10.0.0.5", "port": 22, "username": "ubuntu", "password": "pw",
+                                      "fingerprint": "SHA256:abc"}, headers=H)
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_health_and_meta(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    meta = client.get("/api/meta").json()
+    assert meta["name"] == "VCF Download Wizzard"
+    assert "binaries" in meta["catalog"]
+
+
+def test_index_is_branded(client):
+    html = client.get("/").text
+    assert "VCF Download Wizzard" in html and "ictbit" in html.lower()
+
+
+def test_post_without_csrf_header_rejected(client):
+    r = client.post("/api/session", json={"host": "x", "username": "u", "password": "pw"})
+    assert r.status_code == 403
+
+
+def test_requires_session(client):
+    assert client.get("/api/session").status_code == 401
+    assert client.post("/api/tool/locate", json={"folder": "/x"}, headers=H).status_code == 401
+
+
+def test_scan_host_key(client):
+    r = client.post("/api/ssh/scan", json={"host": "10.0.0.5", "port": 22}, headers=H)
+    assert r.json()["fingerprint"] == "SHA256:abc"
+
+
+def test_login_requires_host_key_fingerprint(client):
+    r = client.post("/api/session", json={"host": "10.0.0.5", "username": "ubuntu", "password": "pw"}, headers=H)
+    assert r.status_code == 400
+    assert "fingerprint" in r.json()["detail"].lower()
+
+
+def test_full_flow(client, tmp_path):
+    r = login(client)
+    assert "pw" not in r.text
+    assert "httponly" in r.headers["set-cookie"].lower()
+    assert "samesite=strict" in r.headers["set-cookie"].lower()
+
+    r = client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["tool"]["version"] == "9.1.1.0200.25801073"
+
+    r = client.post("/api/auth/depot-id", headers=H)
+    assert r.json()["depot_id"] == "4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77"
+
+    r = client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    assert r.status_code == 200
+    s = client.get("/api/session").json()
+    assert s["credential"] == {"set": True, "kind": "activation"}
+    assert "GOOD-CODE" not in str(s)
+
+    r = client.post("/api/run", json={"command": "binaries list", "values": {"sku": "VCF"}}, headers=H)
+    body = r.json()
+    assert r.status_code == 200, body
+    assert body["rc"] == 0
+    assert [row["Component"] for row in body["table"]["rows"]] == ["VCENTER", "NSX_T_MANAGER"]
+    assert "GOOD-CODE" not in r.text
+
+    store = tmp_path / "depot"
+    r = client.put("/api/settings", json={"depot_store": str(store)}, headers=H)
+    assert r.status_code == 200
+    r = client.post("/api/downloads/start", json={"kind": "binaries", "ids": [
+        "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa"]}, headers=H)
+    assert r.status_code == 200, r.text
+    jid = r.json()["job_id"]
+    for _ in range(100):
+        st = client.get(f"/api/jobs/{jid}").json()
+        if st["state"] not in ("running", "starting"):
+            break
+        time.sleep(0.1)
+    assert st["state"] == "succeeded", st
+    log = client.get(f"/api/jobs/{jid}/log?offset=0").json()
+    assert "--id 0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa" in log["data"]
+    assert "Download completed" in log["data"]
+    assert client.get("/api/jobs").json()["jobs"][0]["id"] == jid
+    usage = client.get("/api/depot/usage").json()
+    assert usage["exists"] is True
+
+    assert client.delete("/api/session", headers=H).status_code == 200
+    assert client.get("/api/session").status_code == 401
+
+
+def test_bad_values_give_400(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    r = client.post("/api/run", json={"command": "binaries list", "values": {"sku": "NOPE"}}, headers=H)
+    assert r.status_code == 400
+    r = client.post("/api/run", json={"command": "no such", "values": {}}, headers=H)
+    assert r.status_code == 404
+
+
+def test_esx_requires_activation_code_not_token(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "token", "value": "GOOD-CODE"}, headers=H)
+    r = client.post("/api/run", json={"command": "esx metadata", "values": {"depot-store": "/tmp/x"}}, headers=H)
+    assert r.status_code == 400
+    assert "activation code" in r.json()["detail"].lower()
+
+
+def test_live_help_and_raw_run(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    h = client.get("/api/tool/help", params={"cmd": "binaries list"}).json()
+    assert any(o["name"] == "brand-new-option" for o in h["options"])
+    r = client.post("/api/run-raw", json={"path": ["binaries", "list"], "values": {"help": True}}, headers=H)
+    assert r.status_code == 200
+
+
+def test_raw_run_autofills_session_activation_code(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    r = client.post("/api/run-raw", json={"path": ["binaries", "list"], "values": {"sku": "VCF"}}, headers=H)
+    assert r.status_code == 200
+    assert r.json()["rc"] == 0, r.json()["output"]
+    assert "GOOD-CODE" not in r.text
+
+
+def test_depot_web_preview(client):
+    login(client)
+    r = client.post("/api/depot-web/preview", json={"server_name": "depot.lab", "ip": "10.0.0.5",
+                                                     "depot_root": "/var/www/vcf-depot", "mode": "https-basic",
+                                                     "username": "vcf"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert "auth_basic_user_file" in r.json()["nginx_conf"]

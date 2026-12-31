@@ -1,0 +1,125 @@
+from app.vcfdt.parsers import (
+    parse_depot_id, parse_help, parse_table, parse_version, strip_ansi,
+)
+
+ESX_HELP = """*********Welcome to VCF Download Tool***********
+Version: 9.1.1.0200.25801073
+Usage:
+vcf-download-tool esx download [-h] [--ceip=<ceip>] -(d=<depotStore>) (DEPOT) [PROXY] (--force)
+
+Description:
+Downloads the ESX binaries and metadata from the specified sources.
+
+      --ceip=<ceip>
+                    Enable or disable the Customer Experience Improvement
+                      Program (CEIP). Valid values: ENABLE, DISABLE
+  * -d, --depot-store=<depotStore>
+                    Directory where all binaries and metadata downloaded by
+                      the VCF Download Tool will be stored.
+  -f, --force       Option to clean up existing content and then download.
+  -h, --help        Displays a help message and exits.
+[DEPOT] Depot authentication settings:
+  * --depot-download-activation-code-file=<file>
+                    Path to text file containing single line with depot
+                      activation code.
+[PROXY] Proxy configuration settings:
+      --proxy-https Specifies whether the proxy server is configured for HTTPS.
+      --proxy-user-password-file=<proxyPasswordFile>
+                    Path to a text file containing the password.
+  * -r, --proxy-user=<proxyUser>
+                    Username required to authenticate to the proxy server.
+"""
+
+ROOT_HELP = """Usage: vcf-download-tool [-hv] [COMMAND]
+  -h, --help      Show this help message and exit.
+  -v, --version   Print version information and exit.
+Commands:
+  binaries       Download, upload, list and manage binaries.
+  depot          Manage content in a connected software depot.
+  metadata       Download and manage metadata.
+  releases       List VCF releases.
+  esx            ESX binaries and metadata.
+  artifacts      Workload component artifacts.
+  configuration  Tool configuration.
+"""
+
+
+def test_parse_help_options():
+    h = parse_help(ESX_HELP)
+    names = {o["name"]: o for o in h["options"]}
+    assert set(names) >= {"ceip", "depot-store", "force", "depot-download-activation-code-file",
+                          "proxy-https", "proxy-user-password-file", "proxy-user"}
+    assert "help" not in names
+    assert names["depot-store"]["takes_value"] is True
+    assert names["depot-store"]["short"] == "-d"
+    assert names["force"]["takes_value"] is False
+    assert "Customer Experience" in names["ceip"]["help"]
+    assert names["proxy-user-password-file"]["secret"] is True
+    assert names["depot-download-activation-code-file"]["secret"] is True
+    assert names["depot-store"]["secret"] is False
+    assert names["ceip"]["choices"] == ["ENABLE", "DISABLE"]
+    assert names["proxy-user"]["group"].startswith("[PROXY]")
+
+
+def test_parse_help_subcommands():
+    h = parse_help(ROOT_HELP)
+    assert h["commands"][:3] == ["binaries", "depot", "metadata"]
+    assert "configuration" in h["commands"]
+
+
+def test_parse_version():
+    assert parse_version(ESX_HELP) == "9.1.1.0200.25801073"
+    assert parse_version("VCF Download Tool 9.0.1.0.24962180\n") == "9.0.1.0.24962180"
+    assert parse_version("nothing") is None
+
+
+ASCII_TABLE = """
+Welcome to VCF Download Tool
++----------------+--------------+--------------+----------+---------+--------------------------------------+
+| Component      | Version      | Release Date | Size     | Type    | ID                                   |
++----------------+--------------+--------------+----------+---------+--------------------------------------+
+| VCENTER        | 9.1.0.0      | 05/27/2026   | 12.5 GiB | INSTALL | 0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa |
+| NSX_T_MANAGER  | 9.1.0.0      | 05/27/2026   | 11.2 GiB | INSTALL | 7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb |
++----------------+--------------+--------------+----------+---------+--------------------------------------+
+"""
+
+ALIGNED_TABLE = """Listing binaries...
+Component        Version    Release Date  Size      Type     ID
+---------        -------    ------------  ----      ----     --
+VCENTER          9.1.0.0    05/27/2026    12.5 GiB  INSTALL  0b1c6f3e-1111
+SDDC_MANAGER_VCF 9.1.0.0    05/27/2026    2 GiB     INSTALL  9f9f9f9f-3333
+
+Total: 2
+"""
+
+
+def test_parse_ascii_table():
+    t = parse_table(ASCII_TABLE)
+    assert t["columns"] == ["Component", "Version", "Release Date", "Size", "Type", "ID"]
+    assert len(t["rows"]) == 2
+    assert t["rows"][1]["Component"] == "NSX_T_MANAGER"
+    assert t["rows"][0]["Size"] == "12.5 GiB"
+
+
+def test_parse_aligned_table():
+    t = parse_table(ALIGNED_TABLE)
+    assert t["columns"][:2] == ["Component", "Version"]
+    assert [r["Component"] for r in t["rows"]] == ["VCENTER", "SDDC_MANAGER_VCF"]
+    assert t["rows"][0]["Size"] == "12.5 GiB"
+    assert t["rows"][1]["ID"] == "9f9f9f9f-3333"
+
+
+def test_parse_table_none():
+    assert parse_table("no tables here\njust text")["rows"] == []
+
+
+def test_parse_depot_id_variants():
+    assert parse_depot_id("Software Depot ID: 4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77\n") == \
+        "4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77"
+    assert parse_depot_id("Generated software depot id:\n  ABCD-1234-EFGH-5678\nRegister at https://x") == \
+        "ABCD-1234-EFGH-5678"
+    assert parse_depot_id("error: nothing") is None
+
+
+def test_strip_ansi():
+    assert strip_ansi("\x1b[32mOK\x1b[0m") == "OK"

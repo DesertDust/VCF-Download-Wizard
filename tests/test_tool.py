@@ -1,0 +1,154 @@
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from app.remote import LocalRemote
+from app.tool import ToolError, ToolService
+from app.vcfdt.builder import build_command
+from app.vcfdt.catalog import get_command
+
+FAKE_ROOT = Path(__file__).parent / "fake_vcfdt" / "vcf-download-tool-9.1.1.0200.25801073"
+
+
+@pytest.fixture()
+def svc(tmp_path):
+    remote = LocalRemote(home=str(tmp_path / "home"))
+    s = ToolService(remote)
+    s.locate(str(FAKE_ROOT))
+    return s
+
+
+def test_locate_accepts_root_bin_or_binary(tmp_path):
+    remote = LocalRemote(home=str(tmp_path))
+    for p in (FAKE_ROOT, FAKE_ROOT / "bin", FAKE_ROOT / "bin" / "vcf-download-tool"):
+        info = ToolService(remote).locate(str(p))
+        assert info.bin_dir == str(FAKE_ROOT / "bin")
+        assert info.version == "9.1.1.0200.25801073"
+
+
+def test_locate_rejects_missing_folder(tmp_path):
+    with pytest.raises(ToolError, match="not found|No vcf-download-tool"):
+        ToolService(LocalRemote(home=str(tmp_path))).locate(str(tmp_path / "nope"))
+
+
+def test_locate_reports_tarballs(tmp_path):
+    d = tmp_path / "dl"
+    d.mkdir()
+    (d / "vcf-download-tool-9.1.1.0.123.tar.gz").write_bytes(b"x")
+    with pytest.raises(ToolError) as ei:
+        ToolService(LocalRemote(home=str(tmp_path))).locate(str(d))
+    assert ei.value.tarballs == [str(d / "vcf-download-tool-9.1.1.0.123.tar.gz")]
+
+
+def test_generate_depot_id(svc):
+    res = svc.generate_depot_id()
+    assert res["depot_id"] == "4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77"
+    assert "Software Depot ID" in res["output"]
+
+
+def test_sync_run_uses_secret_file_and_deletes_it(svc):
+    built = build_command(get_command("binaries list"), {
+        "sku": "VCF", "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED")
+    res = svc.run(built)
+    assert res["rc"] == 0, res["output"]
+    assert res["table"]["rows"][0]["Component"] == "VCENTER"
+    tmp_root = Path(svc.workdir) / "tmp"
+    assert not any(tmp_root.rglob("*.txt")), "secret files must be removed after the run"
+
+
+def test_sync_run_reports_auth_failure(svc):
+    built = build_command(get_command("binaries list"), {
+        "sku": "VCF", "depot-download-activation-code-file": "BAD"}, secret_dir="IGNORED")
+    res = svc.run(built)
+    assert res["rc"] == 4
+    assert "Authentication failed" in res["output"]
+
+
+def test_help_is_parsed_live(svc):
+    h = svc.help(["binaries", "list"])
+    names = [o["name"] for o in h["options"]]
+    assert "brand-new-option" in names
+    root = svc.help([])
+    assert "binaries" in root["commands"]
+
+
+def wait_job(svc, jid, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = svc.job_status(jid)
+        if st["state"] not in ("running", "starting"):
+            return st
+        time.sleep(0.1)
+    raise AssertionError("job did not finish")
+
+
+def test_background_job_runs_logs_and_cleans_secrets(svc, tmp_path):
+    store = tmp_path / "depot"
+    built = build_command(get_command("binaries download"), {
+        "sku": "VCF", "depot-store": str(store), "depot-download-activation-code-file": "GOOD-CODE"},
+        secret_dir="IGNORED")
+    jid = svc.start_job(built, title="test download")
+    st = wait_job(svc, jid)
+    assert st["state"] == "succeeded", st
+    assert st["exit_code"] == 0
+    log = svc.job_log(jid, 0)
+    assert "Download completed successfully" in log["data"]
+    assert log["next_offset"] == len(log["data"].encode())
+    assert (store / "PROD" / "COMP" / "bundle.tar").exists()
+    assert not (Path(svc.workdir) / "jobs" / jid / "secrets").exists()
+    jobs = svc.list_jobs()
+    assert jobs[0]["id"] == jid and jobs[0]["title"] == "test download"
+    assert "GOOD-CODE" not in jobs[0]["display"]
+
+
+def test_background_job_can_be_cancelled(svc, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_STEPS", "200")
+    monkeypatch.setenv("FAKE_DELAY", "0.1")
+    built = build_command(get_command("binaries download"), {
+        "sku": "VCF", "depot-store": str(tmp_path / "d"), "depot-download-activation-code-file": "GOOD-CODE"},
+        secret_dir="IGNORED")
+    jid = svc.start_job(built, title="long")
+    time.sleep(0.6)
+    assert svc.job_status(jid)["state"] == "running"
+    svc.cancel_job(jid)
+    st = wait_job(svc, jid)
+    assert st["state"] == "cancelled"
+    assert not (Path(svc.workdir) / "jobs" / jid / "secrets").exists()
+
+
+def test_job_ids_are_validated(svc):
+    with pytest.raises(ToolError):
+        svc.job_status("../../etc")
+
+
+def test_purge_removes_secrets_of_lost_jobs_but_not_running_ones(svc):
+    import subprocess
+    jobs = Path(svc.workdir) / "jobs"
+    lost = jobs / "20260101-000000-aaaaaaaa"
+    (lost / "secrets").mkdir(parents=True)
+    (lost / "secrets" / "code.txt").write_text("SECRET")
+    (lost / "pid").write_text("999999\n")  # dead pid and no exit_code -> SIGKILLed job
+    alive = jobs / "20260101-000000-bbbbbbbb"
+    (alive / "secrets").mkdir(parents=True)
+    proc = subprocess.Popen(["sleep", "30"])
+    try:
+        (alive / "pid").write_text(f"{proc.pid}\n")
+        svc.purge_stale_secrets()
+        assert not (lost / "secrets").exists()
+        assert (alive / "secrets").exists()
+    finally:
+        proc.kill()
+
+
+def test_purge_keeps_fresh_tmp_runs_of_other_sessions(svc):
+    tmp = Path(svc.workdir) / "tmp"
+    fresh, old = tmp / "fresh", tmp / "old"
+    fresh.mkdir(parents=True)
+    old.mkdir(parents=True)
+    t = time.time() - 3 * 3600
+    os.utime(old, (t, t))
+    svc.purge_stale_secrets()
+    assert fresh.exists()
+    assert not old.exists()

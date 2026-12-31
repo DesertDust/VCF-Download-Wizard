@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VCF Download Wizzard · ICTBIT</title>
+  <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="https://www.ictbit.com" target="_blank" rel="noopener" title="ICTBIT">
+      <img src="/static/brand/ictbit-logo-light.svg" alt="ictbit" height="30">
+    </a>
+    <div class="app-title">
+      <span class="app-name">VCF Download Wizzard</span>
+      <span class="app-tag">Guiding you through every VCF binary</span>
+    </div>
+    <div class="conn" id="conn">
+      <span class="dot off"></span><span id="conn-text">Not connected</span>
+      <button class="btn ghost small" id="logout" hidden>Disconnect</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" id="nav">
+      <a data-view="connect"><b>1</b> Connect to VM</a>
+      <a data-view="tool"><b>2</b> Download Tool</a>
+      <a data-view="auth"><b>3</b> Authentication</a>
+      <a data-view="depot"><b>4</b> Depot &amp; Proxy</a>
+      <a data-view="downloads"><b>5</b> Available Downloads</a>
+      <a data-view="jobs"><b>6</b> Jobs</a>
+      <a data-view="depotweb"><b>7</b> Depot Web Server</a>
+      <div class="nav-sep">Expert</div>
+      <a data-view="commands"><b>⌘</b> All Commands</a>
+      <a data-view="advanced"><b>?</b> Live --help</a>
+      <a data-view="logs"><b>≡</b> Tool Logs</a>
+      <div class="nav-foot">
+        <div class="secure-note">🔒 Credentials stay in memory only and are never saved.</div>
+      </div>
+    </nav>
+
+    <main id="main" class="main" aria-live="polite"></main>
+  </div>
+
+  <footer class="footer">
+    <img src="/static/brand/favicon.svg" alt="" height="16">
+    <span>© <span id="year"></span> ICTBIT · VCF Download Wizzard <span id="ver"></span> · Proprietary software, property of ICTBIT ·
+      <a href="https://www.ictbit.com" target="_blank" rel="noopener">ictbit.com</a></span>
+  </footer>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

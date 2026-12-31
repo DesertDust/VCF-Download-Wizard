@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vcf-download-wizzard
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"          # tool archive uploads
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "1800"    # long synchronous calls (depot web setup)
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "1800"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+spec:
+  ingressClassName: public
+  tls:
+    - hosts: [vcf-wizzard.local]
+      secretName: vcf-download-wizzard-tls
+  rules:
+    - host: vcf-wizzard.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vcf-download-wizzard
+                port:
+                  name: http

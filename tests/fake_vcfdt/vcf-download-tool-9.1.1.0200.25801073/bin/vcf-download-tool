@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Fake vcf-download-tool used by the test-suite (mimics 9.1.x CLI behaviour)."""
+import os
+import sys
+import time
+
+VERSION = "9.1.1.0200.25801073"
+BANNER = f"*********Welcome to VCF Download Tool***********\nVersion: {VERSION}\n"
+
+ROOT_HELP = """Usage: vcf-download-tool [-hv] [COMMAND]
+  -h, --help      Show this help message and exit.
+  -v, --version   Print version information and exit.
+Commands:
+  binaries       Download, upload, list and manage binaries.
+  depot          Manage content in a connected software depot.
+  metadata       Download and manage metadata.
+  releases       List VCF releases.
+  esx            ESX binaries and metadata.
+  artifacts      Workload component artifacts.
+  configuration  Tool configuration.
+"""
+GROUP_HELP = {
+    "binaries": ["list", "download", "upload", "cleanup", "create-download-spec", "export"],
+    "esx": ["download", "export", "import", "metadata", "configuration"],
+}
+LIST_HELP = """Usage:
+vcf-download-tool binaries list [-h] [--ceip=<ceip>] (DEPOT) [FILTER] [PROXY]
+
+Description:
+Lists all available binaries.
+
+      --ceip=<ceip>
+                    Enable or disable CEIP. Valid values: ENABLE, DISABLE
+  -h, --help        Displays a help message.
+[DEPOT] Depot authentication settings:
+  * --depot-download-activation-code-file=<file>
+                    Path to text file containing activation code.
+  * --depot-download-token-file=<file>
+                    Path to text file containing download token.
+[FILTER] Filters:
+      --sku=<sku>   Product SKU. Valid values: VCF, VVF
+      --vcf-version=<version>
+                    VCF version.
+      --brand-new-option=<x>
+                    An option only the live tool knows about.
+"""
+TABLE = """+---------------+---------+--------------+----------+---------+--------------------------------------+
+| Component     | Version | Release Date | Size     | Type    | ID                                   |
++---------------+---------+--------------+----------+---------+--------------------------------------+
+| VCENTER       | 9.1.0.0 | 05/27/2026   | 12.5 GiB | INSTALL | 0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa |
+| NSX_T_MANAGER | 9.1.0.0 | 05/27/2026   | 11.2 GiB | INSTALL | 7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb |
++---------------+---------+--------------+----------+---------+--------------------------------------+
+"""
+
+
+def opt(args, name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def need_auth(args):
+    for n in ("--depot-download-activation-code-file", "--depot-download-token-file"):
+        p = opt(args, n)
+        if p:
+            if not os.path.isfile(p):
+                print(f"ERROR: file not found {p}", file=sys.stderr)
+                sys.exit(3)
+            code = open(p).read().strip()
+            if code != "GOOD-CODE":
+                print("ERROR: Authentication failed: invalid activation code", file=sys.stderr)
+                sys.exit(4)
+            return
+    print("ERROR: missing depot authentication", file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv):
+    print(BANNER, end="")
+    if not argv or argv[0] in ("-h", "--help"):
+        print(ROOT_HELP)
+        return 0
+    if argv[0] in ("-v", "--version"):
+        print(f"VCF Download Tool {VERSION}")
+        return 0
+    if len(argv) >= 2 and argv[1] in ("-h", "--help") and argv[0] in GROUP_HELP:
+        print(f"Usage: vcf-download-tool {argv[0]} [-h] [COMMAND]\nCommands:")
+        for c in GROUP_HELP[argv[0]]:
+            print(f"  {c:<22} does {c}")
+        return 0
+    if "-h" in argv or "--help" in argv:
+        print(LIST_HELP)
+        return 0
+    cmd = " ".join(a for a in argv[:2])
+    if cmd == "configuration generate" and "--software-depot-id" in argv:
+        print("Software Depot ID: 4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77")
+        print("Register this ID at https://vcf.broadcom.com > Software Depot Registrations")
+        return 0
+    if cmd == "binaries list":
+        need_auth(argv)
+        print(TABLE)
+        return 0
+    if cmd == "binaries download":
+        need_auth(argv)
+        store = opt(argv, "--depot-store") or opt(argv, "-d")
+        steps = int(os.environ.get("FAKE_STEPS", "3"))
+        for i in range(steps):
+            print(f"Downloading bundle {i + 1}/{steps} ... {int((i + 1) * 100 / steps)}%", flush=True)
+            time.sleep(float(os.environ.get("FAKE_DELAY", "0.05")))
+        os.makedirs(os.path.join(store, "PROD", "COMP"), exist_ok=True)
+        open(os.path.join(store, "PROD", "COMP", "bundle.tar"), "w").write("x")
+        print("Download completed successfully.")
+        return 0
+    print(f"executed: {' '.join(argv)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

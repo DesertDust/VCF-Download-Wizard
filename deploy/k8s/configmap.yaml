@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vcf-download-wizzard
+data:
+  # Non-secret configuration only. The app never stores credentials.
+  SESSION_IDLE_SECONDS: "1800"
+  COOKIE_SECURE: "true"
+  LOG_LEVEL: "INFO"
