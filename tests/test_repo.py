@@ -170,7 +170,11 @@ def test_apache_conf_http_mode_has_no_tls_and_no_auth():
 
 def test_repo_script_installs_offline_extracts_and_configures():
     sh = repo.render_repo_script(cfg(zip_path="/data/vcf-depot.zip"), secret_dir="/run/s")
-    assert "_vcfw/apache-debs/" in sh and "dpkg -i" in sh             # offline install from the export
+    assert "_vcfw/apache-debs/" in sh                                   # offline install from the export
+    assert "apt-get install -y -q --no-download --no-install-recommends" in sh   # all-or-nothing, never dpkg -i
+    assert "dpkg -i" not in sh
+    assert "dpkg --print-architecture" in sh and '"all"' in sh            # native arch only (no :i386 from multiarch)
+    assert "dpkg --audit" in sh                                         # refuse to run on a broken package system
     assert "apt-get install -y -q apache2" in sh                        # online fallback
     assert "a2enmod ssl" in sh and "a2dissite 000-default" in sh
     assert "apachectl configtest" in sh
@@ -200,3 +204,29 @@ def test_repo_script_detects_ports_held_without_a_socket():
     assert '"$SECRETS/basic-auth-password"' in sh            # job secrets dir expands at run time
     assert "Listen 8443" in repo.render_apache_conf(cfg(port=8443))
     assert "<VirtualHost *:80>" not in repo.render_apache_conf(cfg(port=8443))
+
+
+def test_export_bundles_apache_debs_when_present(svc, tmp_path):
+    """The bash step downloads .debs into $DEBS; the python zip step must receive that path."""
+    sh = repo.render_export_script("/var/www/html", "/tmp/x.zip", include_apache=True)
+    assert 'DEBS="$DEBS"' in sh
+    src = tmp_path / "html"
+    make_depot(src)
+    debs = tmp_path / "debs"
+    debs.mkdir()
+    (debs / "apache2_2.4_amd64.deb").write_bytes(b"deb")
+    out = tmp_path / "o.zip"
+    script = repo.render_export_script(str(src), str(out), include_apache=False).replace(
+        'DEBS=""', f'DEBS={debs}')
+    st = wait(svc, svc.start_script_job(script, title="e"))
+    assert st["state"] == "succeeded", log(svc, st["id"])
+    with zipfile.ZipFile(out) as z:
+        assert "_vcfw/apache-debs/apache2_2.4_amd64.deb" in z.namelist()
+        assert json.loads(z.read("_vcfw/export.json"))["apache_debs"] == ["apache2_2.4_amd64.deb"]
+
+
+def test_export_resolves_apache_like_apt_would_on_an_empty_system():
+    sh = repo.render_export_script("/var/www/html", "/tmp/x.zip", include_apache=True)
+    assert "--download-only" in sh and "Dir::State::status=" in sh   # full closure, alternatives resolved by apt
+    assert "APT::Architectures=" in sh                                # multiarch hosts must not pull :i386
+    assert "apt-cache depends" not in sh

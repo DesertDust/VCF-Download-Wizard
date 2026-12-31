@@ -240,6 +240,7 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         p = profiles.get(s.profile_id) if s.profile_id else None
         return {
             "host": s.host, "username": s.username, "connected_at": s.created, "profile_id": s.profile_id,
+            "label": (p or {}).get("label"),
             "tool": s.tool.info_dict(), "settings": s.settings, "depot_id": s.depot_id,
             "credential": {"set": bool(s.depot_credential), "kind": s.depot_credential_kind,
                            "remembered": s.credential_remembered},

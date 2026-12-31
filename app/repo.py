@@ -195,7 +195,8 @@ with zipfile.ZipFile(zp) as z:
 
 
 def _py(code: str, env: dict[str, str]) -> str:
-    assigns = " ".join(f"{k}={q(v)}" for k, v in env.items())
+    """Run python3 with env vars. A value of exactly "$NAME" passes that shell variable through (expanded)."""
+    assigns = " ".join(f'{k}="{v}"' if re.fullmatch(r"\$[A-Z_]+", v) else f"{k}={q(v)}" for k, v in env.items())
     return f"env {assigns} python3 - <<'VCFW_PY'\n{code}\nVCFW_PY"
 
 
@@ -211,12 +212,19 @@ def render_export_script(source: str, out_zip: str, include_apache: bool = False
 DEBS="$JOBDIR/apache-debs"
 if command -v apt-get >/dev/null 2>&1; then
   echo "Downloading Apache packages for an offline install on the air-gapped server"
-  mkdir -p "$DEBS" && cd "$DEBS"
-  PKGS=$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces \
-         --no-enhances apache2 apache2-utils ssl-cert 2>/dev/null | grep -E '^[a-z0-9]' | sort -u)
-  apt-get download $PKGS >/dev/null 2>&1 || for p in $PKGS; do apt-get download "$p" >/dev/null 2>&1 || true; done
-  echo "Bundled $(ls -1 "$DEBS"/*.deb 2>/dev/null | wc -l) packages (for $(. /etc/os-release; echo "$PRETTY_NAME"))"
-  cd - >/dev/null
+  mkdir -p "$DEBS/partial"; : > "$JOBDIR/empty-status"
+  # Resolve exactly like 'apt-get install apache2' would on an EMPTY system: full dependency closure, alternatives
+  # picked by apt (debconf, not cdebconf), native architecture only (multiarch hosts must not pull :i386).
+  if apt-get install --download-only -y -q --no-install-recommends \
+       -o Dir::State::status="$JOBDIR/empty-status" -o Dir::Cache::archives="$DEBS" -o Debug::NoLocking=1 \
+       -o APT::Architectures="$(dpkg --print-architecture)" apache2 apache2-utils ssl-cert >"$JOBDIR/apt-download.log" 2>&1; then
+    rm -rf "$DEBS/partial" "$DEBS/lock"
+    echo "Bundled $(ls -1 "$DEBS"/*.deb 2>/dev/null | wc -l) packages ($(du -sh "$DEBS" | cut -f1)) for $(. /etc/os-release; echo "$PRETTY_NAME") $(dpkg --print-architecture)"
+  else
+    tail -5 "$JOBDIR/apt-download.log"
+    echo "WARNING: could not download the Apache packages - the zip will not include them"
+    rm -rf "$DEBS"; DEBS=""
+  fi
 else
   echo "WARNING: not a Debian/Ubuntu system - Apache packages are not bundled"
 fi
@@ -238,7 +246,7 @@ if [ "$FREE" -lt "$NEED" ]; then
   echo "ERROR: not enough free space in $OUT_DIR_REAL: need $((NEED/1024)) MB, free $((FREE/1024)) MB"; exit 4
 fi
 {debs_block}
-{_py(_PY_EXPORT, {"SRC": src, "OUT": out})}
+{_py(_PY_EXPORT, {"SRC": src, "OUT": out, "DEBS": "$DEBS"})}
 """
 
 
@@ -307,12 +315,19 @@ def render_repo_script(c: RepoConfig, secret_dir: str) -> str:
     log "Installing Apache from the packages bundled in the export (offline)"
     D=$(mktemp -d)
     {_py(_PY_EXTRACT, {"ZIP": zp, "DEST": "/tmp", "ONLY": "_vcfw/apache-debs/"}).replace('DEST=/tmp', 'DEST="$D"')}
-    MISSING=""
+    ARCH=$(dpkg --print-architecture); MISSING=""
     for f in "$D"/*.deb; do
-      p=$(dpkg-deb -f "$f" Package)
-      dpkg-query -W -f='${{Status}}' "$p" 2>/dev/null | grep -q "ok installed" || MISSING="$MISSING $f"
+      a=$(dpkg-deb -f "$f" Architecture); p=$(dpkg-deb -f "$f" Package)
+      [ "$a" = "$ARCH" ] || [ "$a" = "all" ] || continue              # never foreign-arch packages
+      dpkg-query -W -f='${{Status}}' "$p:$a" 2>/dev/null | grep -q "ok installed" && continue
+      dpkg-query -W -f='${{Status}}' "$p" 2>/dev/null | grep -q "ok installed" && continue
+      MISSING="$MISSING $f"
     done
-    [ -n "$MISSING" ] && dpkg -i $MISSING || log "WARNING: some bundled packages did not install (different OS version?)"
+    # apt checks every dependency BEFORE changing anything: a mismatch aborts cleanly (installing the files
+    # one by one with dpkg would leave half-configured packages behind)
+    if [ -n "$MISSING" ] && ! apt-get install -y -q --no-download --no-install-recommends $MISSING; then
+      log "WARNING: the bundled Apache packages do not fit this OS (exported from a different release?)"
+    fi
     rm -rf "$D"
   fi"""
         extract = f"""
@@ -355,6 +370,11 @@ if [ -n "$ZIP" ] && [ ! -f "$ZIP" ]; then echo "ERROR: export file $ZIP not foun
 if command -v apt-get >/dev/null; then
   FAMILY=debian; SVC=apache2; WEBGROUP=www-data
   export DEBIAN_FRONTEND=noninteractive
+  if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+    echo "ERROR: the package system has unfinished installs - nothing was changed. Details:"; dpkg --audit
+    echo "HINT: fix it first (e.g. 'sudo dpkg --configure -a' or remove the listed packages), then try again."
+    exit 22
+  fi
   if ! dpkg-query -W -f='${{Status}}' apache2 2>/dev/null | grep -q "ok installed"; then{offline_debs}
     if ! dpkg-query -W -f='${{Status}}' apache2 2>/dev/null | grep -q "ok installed"; then
       log "Installing Apache from the internet / local mirror (apt)"

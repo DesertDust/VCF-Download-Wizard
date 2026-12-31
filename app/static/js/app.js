@@ -1,12 +1,10 @@
 /* VCF Download Wizzard - front-end (c) ICTBIT. Proprietary.
-   A guided wizard: Connect -> Download tool -> Broadcom access -> Download folder -> Choose downloads -> Progress
-   (-> optional: Share as offline depot). Expert tools live behind one menu.
-   Vanilla JS, no external dependencies. DOM is built with createElement only (no innerHTML with data). */
+   Start: pick a task (Download / Export as zip / Set up repository) -> pick a server -> task steps.
+   Expert tools live behind one menu. Vanilla JS, no external dependencies, DOM built with createElement only. */
 "use strict";
 
 // ================================================================== utils
 const BROADCOM_LINKS = {
-  // Support Portal → My Downloads → VMware Cloud Foundation (pick version → Drivers & Tools → VCF download tool)
   download: "https://support.broadcom.com/group/ecx/productdownloads?subfamily=VMware%20Cloud%20Foundation",
   docs: "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/lifecycle-management/binary-management-for-vmware-cloud-foundation/download-bundles-to-an-offline-depot.html",
   registration: "https://vcf.broadcom.com/",
@@ -68,6 +66,7 @@ function fmtKB(kb) {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return `${v.toFixed(v < 10 && i ? 1 : 0)} ${u[i]}`;
 }
+const fmtBytes = (b) => fmtKB(b / 1024);
 function sizeToGB(s) {
   const m = /([\d.]+)\s*(K|M|G|T)i?B/i.exec(s || ""); if (!m) return 0;
   return parseFloat(m[1]) * ({ K: 1 / 1048576, M: 1 / 1024, G: 1, T: 1024 })[m[2].toUpperCase()];
@@ -78,16 +77,20 @@ function field(label, input, hint) {
 function card(...kids) { return h("div", { class: "card" }, ...kids); }
 function alertBox(kind, ...kids) { return h("div", { class: "alert " + kind }, ...kids); }
 function hintBox(hint, output) {
-  return alertBox("err", h("b", { class: "t" }, hint ? hint.title : "The tool reported an error"),
+  return alertBox("err", h("b", { class: "t" }, hint ? hint.title : "Something went wrong"),
     hint ? h("div", {}, hint.fix) : null,
     output ? h("details", { class: "raw" }, h("summary", {}, "Show details"), h("pre", { class: "out" }, output)) : null);
 }
-function choiceCards(name, options, value, onChange) {
-  const wrap = h("div", { class: "choices", role: "radiogroup" });
+function choiceCards(name, options, value, onChange, { multi = false } = {}) {
+  const wrap = h("div", { class: "choices", role: multi ? "group" : "radiogroup" });
+  const sel = new Set(multi ? (value || []) : [value]);
   const cards = options.map(o => {
-    const inp = h("input", { type: "radio", name, value: o.value, checked: o.value === value });
-    const c = h("label", { class: "choice" + (o.value === value ? " on" : "") }, inp, h("b", {}, o.title), o.text ? h("span", {}, o.text) : null);
-    inp.addEventListener("change", () => { cards.forEach(x => x.classList.remove("on")); c.classList.add("on"); onChange(o.value); });
+    const inp = h("input", { type: multi ? "checkbox" : "radio", name, value: o.value, checked: sel.has(o.value) });
+    const c = h("label", { class: "choice" + (sel.has(o.value) ? " on" : "") }, inp, h("b", {}, o.title), o.text ? h("span", {}, o.text) : null);
+    inp.addEventListener("change", () => {
+      if (multi) { inp.checked ? sel.add(o.value) : sel.delete(o.value); c.classList.toggle("on", inp.checked); onChange([...sel]); }
+      else { cards.forEach(x => x.classList.remove("on")); c.classList.add("on"); onChange(o.value); }
+    });
     return c;
   });
   wrap.append(...cards);
@@ -100,48 +103,75 @@ function segmented(options, value, onChange) {
   wrap.append(...btns); return wrap;
 }
 function more(summary, ...kids) { return h("details", { class: "more" }, h("summary", {}, summary), h("div", { class: "inner" }, ...kids)); }
+const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
 
 // ================================================================== state
-const state = { session: null, meta: null, env: null, pollers: [], releases: null, ui: {} };
+const state = { session: null, meta: null, env: null, pollers: [], releases: null, ui: {}, mode: localStorage.getItem("vcfw.mode") || null };
 function stopPollers() { state.pollers.forEach(clearInterval); state.pollers = []; }
 const S = () => state.session || {};
 const settings = () => (state.session && state.session.settings) || {};
 let uiTimer, uiPending = {};
 function saveUi(patch) {
   state.ui = { ...state.ui, ...patch };
+  if (!state.session) return;
   uiPending = { ...uiPending, ...patch };
   clearTimeout(uiTimer);
   uiTimer = setTimeout(() => { const p = uiPending; uiPending = {}; quiet(api("PUT", "/api/ui-state", p)); }, 300);
 }
+function setMode(m) { state.mode = m; localStorage.setItem("vcfw.mode", m); saveUi({ mode: m }); }
 
-// ================================================================== wizard definition
-const STEPS = [
-  { id: "connect", title: "Connect", done: () => !!state.session },
-  { id: "tool", title: "Download tool", done: () => !!(S().tool), needs: ["connect"] },
-  { id: "access", title: "Broadcom access", done: () => !!(S().credential && S().credential.set), needs: ["tool"] },
-  { id: "folder", title: "Download folder", done: () => !!settings().depot_store, needs: ["tool"] },
-  { id: "choose", title: "Choose downloads", done: () => !!state.ui.last_job, needs: ["access", "folder"] },
-  { id: "progress", title: "Progress", done: () => false, needs: ["connect"] },
-  { id: "share", title: "Share as depot", optional: true, done: () => !!settings().depot_web, needs: ["folder"] },
+// ================================================================== tasks + steps
+const TASKS = {
+  download: { title: "Download VCF binaries", ico: "⬇", where: "On the server with internet access",
+    text: "Get VCF installation, upgrade, ESX and metadata files from Broadcom with the VCF Download Tool." },
+  export: { title: "Export as a zip", ico: "📦", where: "On the server with the downloads",
+    text: "Pack the downloaded depot (e.g. /var/www/html) into one zip to carry into the air-gapped site." },
+  repo: { title: "Set up an offline repository", ico: "🗄", where: "On the air-gapped server",
+    text: "Import the zip, install and configure Apache, and publish the depot for VCF Installer / Operations." },
+};
+const COMMON = [
+  { id: "start", title: "Task", done: () => !!state.mode },
+  { id: "server", title: "Server", done: () => !!state.session, needs: ["start"] },
 ];
-const stepById = (id) => STEPS.find(s => s.id === id);
+const MODE_STEPS = {
+  download: [
+    { id: "tool", title: "Download tool", done: () => !!S().tool, needs: ["server"] },
+    { id: "access", title: "Broadcom access", done: () => !!(S().credential && S().credential.set), needs: ["tool"] },
+    { id: "folder", title: "Download folder", done: () => !!settings().depot_store, needs: ["tool"] },
+    { id: "choose", title: "Choose downloads", done: () => !!state.ui.job_download, needs: ["access", "folder"] },
+    { id: "progress", title: "Progress", done: () => false, needs: ["server"] },
+  ],
+  export: [
+    { id: "export", title: "What to export", done: () => !!state.ui.job_export, needs: ["server"] },
+    { id: "exportrun", title: "Export", done: () => false, needs: ["export"] },
+  ],
+  repo: [
+    { id: "source", title: "Depot files", done: () => !!(state.ui.repo_source && state.ui.repo_source.ready), needs: ["server"] },
+    { id: "webserver", title: "Web server", done: () => !!state.ui.job_repo, needs: ["source"] },
+    { id: "publish", title: "Publish", done: () => !!(settings().repo && settings().repo.applied), needs: ["webserver"] },
+  ],
+};
+const STEPS = () => [...COMMON, ...(MODE_STEPS[state.mode] || [])];
+const stepById = (id) => STEPS().find(s => s.id === id);
 function lockedReason(step) {
-  for (const n of step.needs || []) if (!stepById(n).done()) return `Complete "${stepById(n).title}" first`;
+  for (const n of step.needs || []) { const d = stepById(n); if (d && !d.done()) return `Complete "${d.title}" first`; }
   return null;
 }
 function firstOpenStep() {
-  if (!state.session) return "connect";
-  for (const st of STEPS) if (!st.optional && st.id !== "progress" && !st.done()) return st.id;
-  return state.ui.last_job ? "progress" : "choose";
+  if (!state.mode) return "start";
+  if (!state.session) return "server";
+  const ms = MODE_STEPS[state.mode];
+  for (const st of ms) if (!st.done() && !["progress", "exportrun", "publish"].includes(st.id)) return st.id;
+  return ms[ms.length - 1].id;
 }
 function go(id) { if ((location.hash || "").slice(1) === id) route(); else location.hash = id; }
 
 function renderStepper(current) {
   const ol = h("ol");
-  STEPS.forEach((st, i) => {
+  STEPS().forEach((st, i) => {
     const lock = lockedReason(st);
     const done = st.done() && st.id !== current;
-    const cls = [done ? "done" : "", st.id === current ? "current" : "", lock ? "locked" : "", st.optional ? "optional" : ""].join(" ");
+    const cls = [done ? "done" : "", st.id === current ? "current" : "", lock ? "locked" : ""].join(" ");
     const a = h("a", { href: "#" + st.id, title: lock || st.title, "aria-current": st.id === current ? "step" : null,
       onclick: (e) => { e.preventDefault(); if (lock) return toast(lock, true); go(st.id); } },
       h("span", { class: "n" }, done ? "✓" : String(i + 1)), h("span", { class: "lbl" }, st.title));
@@ -150,21 +180,23 @@ function renderStepper(current) {
   clear($("#stepper")).append(ol);
   const cur = ol.querySelector("li.current");
   if (cur && $("#stepper").scrollWidth > $("#stepper").clientWidth) cur.scrollIntoView({ block: "nearest", inline: "center" });
+  const tb = $("#taskbar");
+  tb.hidden = !state.mode || current === "start";
+  if (state.mode) clear(tb).append(h("span", { class: "pill" }, TASKS[state.mode].ico, " ", h("b", {}, TASKS[state.mode].title),
+    " · ", h("button", { class: "btn link small-text", onclick: () => go("start") }, "change task")));
 }
 function renderChrome() {
   const s = state.session;
   $("#conn .dot").className = "dot " + (s ? "on" : "off");
-  $("#conn-text").textContent = s ? `${s.username}@${s.host}` + (s.tool ? ` · tool ${s.tool.version || "?"}` : "") : "Not connected";
+  $("#conn-text").textContent = s ? (s.label ? `${s.label} · ` : "") + `${s.username}@${s.host}` : "Not connected";
   $("#logout").hidden = !s;
   $("#expert").hidden = !s;
 }
-
-/** Common page frame: eyebrow + title + lead, then content; steps add a footer with Back / primary. */
 function page(stepId, title, lead, ...content) {
   const m = clear(main()); m.classList.remove("wide");
-  const idx = STEPS.findIndex(s => s.id === stepId);
-  m.append(h("div", { class: "eyebrow" }, `Step ${idx + 1} of ${STEPS.length}` + (STEPS[idx].optional ? " · optional" : "")),
-    h("h1", {}, title), lead ? h("p", { class: "lead" }, lead) : null, ...content);
+  const all = STEPS(); const idx = all.findIndex(s => s.id === stepId);
+  m.append(h("div", { class: "eyebrow" }, `Step ${idx + 1} of ${all.length}`), h("h1", {}, title),
+    lead ? h("p", { class: "lead" }, lead) : null, ...content);
   return m;
 }
 function footer({ back, primary, secondary } = {}) {
@@ -188,7 +220,7 @@ function route() {
   $("#expert").open = false;
   const hash = (location.hash || "").slice(1);
   if (hash.startsWith("x/") && EXPERT[hash.slice(2)]) {
-    if (!state.session) { location.hash = "connect"; return; }
+    if (!state.session) { location.hash = "server"; return; }
     renderStepper(null);
     EXPERT[hash.slice(2)]();
     return;
@@ -201,24 +233,72 @@ function route() {
   window.scrollTo(0, 0);
 }
 
-// ================================================================== step 1: connect
-async function viewConnect() {
+// ================================================================== step: task
+function viewStart() {
+  const m = clear(main()); m.classList.remove("wide");
+  m.append(h("div", { class: "eyebrow" }, "Welcome"), h("h1", {}, "What do you want to do?"),
+    h("p", { class: "lead" }, "Pick a task. You can come back here any time with “change task”."));
+  const tasks = h("div", { class: "tasks" });
+  for (const [k, t] of Object.entries(TASKS)) {
+    tasks.append(h("button", { class: "task" + (state.mode === k ? " on" : ""), onclick: () => { setMode(k); go(state.session ? firstOpenStep() : "server"); } },
+      h("span", { class: "ico" }, t.ico), h("b", {}, t.title), h("span", {}, t.text), h("span", { class: "where" }, t.where)));
+  }
+  m.append(tasks,
+    h("div", { class: "flow" }, h("b", {}, "Air-gapped sites:"), "Download", h("span", { class: "arrow" }, "→"), "Export as a zip",
+      h("span", { class: "arrow" }, "→"), "carry the zip in", h("span", { class: "arrow" }, "→"), "Set up an offline repository"));
+}
+
+// ================================================================== step: server
+async function viewServer() {
+  const t = TASKS[state.mode];
+  const m = page("server", "Which server?", `${t.where}. The wizard connects to it over SSH.`);
   if (state.session) {
     const s = state.session;
-    page("connect", "Connected", null,
-      h("div", { class: "card ok" }, h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), `${s.username}@${s.host}`),
-        h("p", { class: "muted small-text" }, "The SSH connection stays open while you use the wizard."),
-        state.env ? h("dl", { class: "kv" }, h("dt", {}, "System"), h("dd", {}, state.env.OS || ""), h("dt", {}, "Host name"), h("dd", {}, state.env.HOSTNAME || "")) : null),
-      footer({ primary: nextBtn("Continue →", firstOpenStep() === "connect" ? "tool" : firstOpenStep()) }));
+    m.append(h("div", { class: "card ok" },
+      h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), s.label || `${s.username}@${s.host}`),
+      s.label ? h("div", { class: "mono small-text" }, `${s.username}@${s.host}`) : null,
+      state.env ? h("dl", { class: "kv" }, h("dt", {}, "System"), h("dd", {}, state.env.OS || ""), h("dt", {}, "Host name"), h("dd", {}, state.env.HOSTNAME || "")) : null,
+      h("button", { class: "btn ghost small", onclick: switchServer }, "Switch to another server")),
+      footer({ back: "start", primary: nextBtn("Continue →", firstOpenStep()) }));
     return;
   }
-  let profile = null;
-  try { profile = (await api("GET", "/api/profiles/last")).profile; } catch (_) {}
-  const changing = state.changeVm || !profile;
+  let servers = [];
+  try { servers = (await api("GET", "/api/profiles")).profiles || []; } catch (_) {}
+  const box = h("div");
+  const list = h("div", { class: "servers" });
+  let selected = state.pickServer !== undefined ? state.pickServer : (servers[0] ? servers[0].id : "new");
+  function draw() {
+    clear(list);
+    servers.forEach(p => {
+      const meta = [p.summary && p.summary.repo_url ? "Repository " + p.summary.repo_url : null,
+        p.summary && p.summary.depot_store ? "Downloads in " + p.summary.depot_store : null,
+        p.has_credential ? "activation code saved" : null].filter(Boolean).join(" · ");
+      list.append(h("button", { class: "server" + (selected === p.id ? " on" : ""), onclick: () => { selected = p.id; state.pickServer = p.id; draw(); } },
+        h("span", { class: "name" }, p.label || p.host), h("span", { class: "addr" }, `${p.username}@${p.host}${p.port !== 22 ? ":" + p.port : ""}`),
+        meta ? h("span", { class: "meta" }, meta) : null));
+    });
+    list.append(h("button", { class: "server add" + (selected === "new" ? " on" : ""), onclick: () => { selected = "new"; state.pickServer = "new"; draw(); } }, "+ Add a server"));
+    renderForm();
+  }
+  function renderForm() {
+    const p = servers.find(x => x.id === selected);
+    clear(box).append(connectForm(p, () => { servers = servers.filter(x => x.id !== p.id); selected = servers[0] ? servers[0].id : "new"; draw(); }));
+  }
+  m.append(servers.length ? h("h2", {}, "Saved servers") : null, list, box);
+  draw();
+}
+async function switchServer() {
+  await api("DELETE", "/api/session").catch(() => {});
+  state.session = null; state.env = null; state.releases = null; state.pickServer = undefined;
+  renderChrome(); go("server");
+}
+function connectForm(profile, onForget) {
+  const wrap = h("div");
   const host = h("input", { placeholder: "e.g. 10.60.7.247", value: profile ? profile.host : "", autocomplete: "off" });
   const user = h("input", { placeholder: "e.g. ubuntu", value: profile ? profile.username : "", autocomplete: "username" });
+  const label = h("input", { placeholder: "e.g. Online download VM", value: profile ? (profile.label || "") : "", maxlength: "80" });
   const port = h("input", { type: "number", value: profile ? String(profile.port) : "22" });
-  const pass = h("input", { type: "password", autocomplete: "current-password", placeholder: "VM password" });
+  const pass = h("input", { type: "password", autocomplete: "current-password", placeholder: "password for this server" });
   const useKey = h("input", { type: "checkbox" });
   const key = h("textarea", { placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----", hidden: true });
   const pph = h("input", { type: "password", placeholder: "key passphrase (optional)", hidden: true, autocomplete: "off" });
@@ -227,73 +307,72 @@ async function viewConnect() {
   const useSudo = h("input", { type: "checkbox", checked: true });
   const fpBox = h("div");
   let confirmedFp = null;
-
   const connectBtn = h("button", { class: "btn big" }, "Connect");
   async function doConnect() {
     const target = { host: host.value.trim(), port: +port.value || 22, username: user.value.trim() };
-    if (!target.host || !target.username) throw new Error("Enter the VM address and user name");
-    if (!useKey.checked && !pass.value) throw new Error("Enter the VM password");
+    if (!target.host || !target.username) throw new Error("Enter the server address and user name");
+    if (!useKey.checked && !pass.value) throw new Error("Enter the password");
     const scan = await api("POST", "/api/ssh/scan", { host: target.host, port: target.port });
     const known = profile && profile.host === target.host && profile.port === target.port ? profile.fingerprint : null;
     if (scan.fingerprint !== known && scan.fingerprint !== confirmedFp) {
-      // first connection (or the key changed): ask once; the server remembers it afterwards
       const ok = h("input", { type: "checkbox" });
       ok.addEventListener("change", () => { confirmedFp = ok.checked ? scan.fingerprint : null; if (ok.checked) connectBtn.click(); });
       clear(fpBox).append(alertBox(known ? "err" : "info",
-        h("b", { class: "t" }, known ? "Warning: this VM's identity changed" : "First connection to this VM"),
-        h("div", {}, known ? "The SSH host key is different from last time. Only continue if the VM was reinstalled." :
-          "Confirm this is your VM's SSH key fingerprint. The wizard remembers it and won't ask again."),
+        h("b", { class: "t" }, known ? "Warning: this server's identity changed" : "First connection to this server"),
+        h("div", {}, known ? "The SSH host key is different from last time. Only continue if the server was reinstalled." :
+          "Confirm this is your server's SSH key fingerprint. The wizard remembers it and won't ask again."),
         h("div", { class: "cmdline" }, `${scan.type}  ${scan.fingerprint}`),
-        h("label", { class: "check" }, ok, known ? "I trust the new key — connect" : "Yes, this is my VM — connect")));
-      throw new Error(known ? "The VM's host key changed — confirm below" : "Confirm the VM fingerprint below");
+        h("label", { class: "check" }, ok, known ? "I trust the new key — connect" : "Yes, this is my server — connect")));
+      throw new Error(known ? "The server's host key changed — confirm below" : "Confirm the server fingerprint below");
     }
     const body = { ...target, fingerprint: scan.fingerprint, use_password_for_sudo: useSudo.checked };
     if (useKey.checked) { body.private_key = key.value; body.key_passphrase = pph.value || null; } else body.password = pass.value;
     const r = await api("POST", "/api/session", body);
     pass.value = key.value = pph.value = "";
-    state.env = r.env; state.session = r; state.ui = r.ui || {}; state.changeVm = false;
+    if ((label.value.trim() || null) !== ((profile && profile.label) || null)) {
+      await quiet(api("PUT", `/api/profiles/${encodeURIComponent(r.profile_id)}/label`, { label: label.value.trim() || null }));
+    }
+    r.label = label.value.trim() || null;
+    state.env = r.env; state.session = r; state.ui = r.ui || {}; state.pickServer = undefined;
+    if (state.mode) saveUi({ mode: state.mode });
     renderChrome(); toast("Connected to " + target.host);
     go(firstOpenStep());
   }
   connectBtn.addEventListener("click", () => quiet(busy(connectBtn, doConnect, "Connecting…")));
   [pass, host, user].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") connectBtn.click(); }));
-
   const advanced = more("More options (port, SSH key, sudo)",
     h("div", { class: "row" }, h("div", { class: "field small" }, h("label", {}, "SSH port"), port)),
     h("label", { class: "check" }, useKey, h("span", {}, "Log in with an SSH private key instead of a password")), key, pph,
-    h("label", { class: "check" }, useSudo, h("span", {}, "Let the wizard use this password for sudo during this session (only needed to create folders under /var or to share the depot)")));
-
-  if (!changing) {
-    page("connect", "Welcome back", "Enter your VM password to continue where you left off.",
-      h("div", { class: "card focus" },
-        h("div", { class: "card-title" }, `${profile.username}@${profile.host}`),
-        h("div", { class: "row" }, passField), fpBox,
-        h("div", { class: "secure" }, "🔒 Used only to open the SSH connection — the password is never stored."),
-        profile.has_credential ? h("p", { class: "muted small-text" }, "Your Broadcom activation code and settings are saved on this server and load automatically.") : null,
-        h("button", { class: "btn link small-text", onclick: () => { state.changeVm = true; viewConnect(); } }, "Connect to a different VM")),
-      advanced, footer({ primary: connectBtn }));
+    h("label", { class: "check" }, useSudo, h("span", {}, "Let the wizard use this password for sudo during this session (needed to write to /var/www or install Apache)")));
+  if (profile) {
+    const forget = h("button", { class: "btn link small-text" }, "Forget this server");
+    forget.addEventListener("click", async () => {
+      if (!confirm(`Forget ${profile.username}@${profile.host} and its saved settings?`)) return;
+      await api("DELETE", `/api/profiles/${encodeURIComponent(profile.id)}`); toast("Server forgotten"); onForget();
+    });
+    wrap.append(h("div", { class: "card focus" },
+      h("div", { class: "card-title" }, profile.label || profile.host, h("span", { class: "mono muted small-text" }, `${profile.username}@${profile.host}`)),
+      h("div", { class: "row" }, passField, field("Name (optional)", label)), fpBox,
+      h("div", { class: "secure" }, "🔒 The password only opens the SSH connection — it is never stored."), forget),
+      advanced, footer({ back: "start", primary: connectBtn }));
     setTimeout(() => pass.focus(), 0);
-    return;
+  } else {
+    wrap.append(h("div", { class: "card" }, h("h2", {}, "Add a server"),
+      h("div", { class: "row" }, field("Server address", host, "IP address or host name"), field("User name", user)),
+      h("div", { class: "row" }, passField, field("Name (optional)", label, "Helps you tell servers apart")), fpBox,
+      h("div", { class: "secure" }, "🔒 The password only opens the SSH connection — it is never stored.")),
+      advanced, footer({ back: "start", primary: connectBtn }));
+    setTimeout(() => host.focus(), 0);
   }
-  page("connect", "Connect to your depot VM",
-    "The VM where the VCF Download Tool runs and where the downloads will be stored. The wizard connects to it over SSH.",
-    h("div", { class: "card" },
-      h("div", { class: "row" }, field("VM address", host, "IP address or host name"), field("User name", user)),
-      h("div", { class: "row" }, passField), fpBox,
-      h("div", { class: "secure" }, "🔒 Used only to open the SSH connection — the password is never stored.")),
-    advanced,
-    profile ? h("button", { class: "btn link small-text", onclick: () => { state.changeVm = false; viewConnect(); } }, `← Back to ${profile.username}@${profile.host}`) : null,
-    footer({ primary: connectBtn }));
-  setTimeout(() => host.focus(), 0);
+  return wrap;
 }
 
-// ================================================================== step 2: download tool
+// ================================================================== download: tool
 async function viewTool() {
   const s = S(); const st = settings();
   const m = page("tool", "Set up the VCF Download Tool",
     "Broadcom's command-line tool does the actual downloading. Show the wizard where it is (or upload it) and answer its one-time privacy question.");
   const toolBox = h("div"); m.append(toolBox);
-
   function renderFound() {
     clear(toolBox).append(h("div", { class: "card ok" },
       h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), `VCF Download Tool ${S().tool.version || ""} is ready`),
@@ -305,8 +384,8 @@ async function viewTool() {
     const body = h("div");
     clear(toolBox).append(card(h("h2", {}, "Where is the tool?"),
       choiceCards("toolhow", [
-        { value: "vm", title: "It's already on the VM", text: "Pick its folder or the .tar.gz file" },
-        { value: "upload", title: "Upload it from this computer", text: "Send the .tar.gz to the VM" },
+        { value: "vm", title: "It's already on the server", text: "Pick its folder or the .tar.gz file" },
+        { value: "upload", title: "Upload it from this computer", text: "Send the .tar.gz to the server" },
         { value: "get", title: "I don't have it yet", text: "Download it from Broadcom first" },
       ], how, (v) => { state.toolHow = v; renderHow(v); }), body));
     function renderHow(v) {
@@ -329,7 +408,7 @@ async function viewTool() {
     const res = h("div");
     const onChange = (p) => { use.textContent = isArchive(p) ? "Extract & use" : "Use this"; };
     folder.addEventListener("input", () => onChange(folder.value));
-    const picker = folderPicker(folder, { onChange });
+    const picker = folderPicker(folder, { onChange, fileMatch: /\.(tar\.gz|tgz)$/ });
     use.addEventListener("click", () => quiet(busy(use, async () => {
       clear(res);
       try { selectTool(await api("POST", "/api/tool/locate", { folder: folder.value }), isArchive(folder.value) ? "Extracted tool" : "Found tool"); }
@@ -343,7 +422,7 @@ async function viewTool() {
         throw e;
       }
     }, "Checking…")));
-    return [h("div", { class: "row" }, field("Tool folder or archive on the VM", folder, "The extracted folder, its bin/ folder, or the vcf-download-tool-….tar.gz"), picker.button, use), picker.box, res];
+    return [h("div", { class: "row" }, field("Tool folder or archive on the server", folder, "The extracted folder, its bin/ folder, or the vcf-download-tool-….tar.gz"), picker.button, use), picker.box, res];
   }
   function toolUpload() {
     const dirOf = (p) => (isArchive(p) || /\/vcf-download-tool(-[^/]+)?\/?$/.test(p)) ? (p.replace(/\/+$/, "").replace(/\/[^/]+$/, "") || "/") : p.replace(/\/+$/, "") || "/";
@@ -369,7 +448,7 @@ async function viewTool() {
       xhr.onerror = () => { up.disabled = false; toast("Upload failed", true); };
       xhr.send(fd);
     });
-    return [h("div", { class: "row" }, field("Archive on this computer", file), field("Put it in this VM folder", dest), picker.button), picker.box, prog,
+    return [h("div", { class: "row" }, field("Archive on this computer", file), field("Put it in this server folder", dest), picker.button), picker.box, prog,
       h("div", { class: "row" }, up)];
   }
   function toolGet() {
@@ -382,8 +461,6 @@ async function viewTool() {
         h("a", { class: "btn ghost", href: BROADCOM_LINKS.docs, target: "_blank", rel: "noopener noreferrer" }, "Broadcom instructions ↗"))];
   }
   if (s.tool) renderFound(); else renderChooser();
-
-  // CEIP - the tool asks this once; answering it here prevents the tool from stopping on a prompt
   const ceipNote = h("div", { class: "secure" });
   async function saveCeip(v) {
     if (S().tool) await api("POST", "/api/tool/ceip", { value: v });
@@ -397,16 +474,12 @@ async function viewTool() {
       { value: "DISABLE", title: "No, don't share", text: "Recommended for private and air-gapped sites" },
       { value: "ENABLE", title: "Yes, join CEIP", text: "Sends anonymous usage data to Broadcom" },
     ], st.ceip || "DISABLE", (v) => quiet(saveCeip(v).catch(e => toast(e.message, true)))), ceipNote));
-
   const cont = h("button", { class: "btn big", disabled: !s.tool, title: s.tool ? "" : "Set up the tool first" }, "Continue →");
-  cont.addEventListener("click", () => quiet(busy(cont, async () => {
-    if (!settings().ceip) await saveCeip("DISABLE");   // make the default explicit
-    go("access");
-  })));
-  m.append(footer({ back: "connect", primary: cont }));
+  cont.addEventListener("click", () => quiet(busy(cont, async () => { if (!settings().ceip) await saveCeip("DISABLE"); go("access"); })));
+  m.append(footer({ back: "server", primary: cont }));
 }
 
-// ================================================================== step 3: Broadcom access
+// ================================================================== download: Broadcom access
 async function viewAccess() {
   const s = S();
   const m = page("access", "Give the wizard access to Broadcom downloads",
@@ -428,12 +501,9 @@ async function viewAccess() {
       h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), cred.kind === "token" ? "Download token is set" : "Activation code is set"),
       h("p", { class: "muted small-text" }, cred.remembered ? "Saved encrypted on this server — you won't need to enter it again." : "Kept for this session only."),
       h("div", { class: "row" }, check, h("button", { class: "btn ghost", onclick: () => { state.replaceCode = true; viewAccess(); } }, "Replace code"), forget),
-      res),
-      footer({ back: "tool", primary: nextBtn("Continue →", "folder") }));
+      res), footer({ back: "tool", primary: nextBtn("Continue →", "folder") }));
     return;
   }
-
-  // 1. Software Depot ID (read from the tool; generated only if it has none - never regenerated)
   const regLink = h("div", { class: "row" }, h("a", { class: "btn ghost", href: BROADCOM_LINKS.registration, target: "_blank", rel: "noopener noreferrer" }, "Open vcf.broadcom.com ↗"));
   const idBox = h("div", {}, h("p", { class: "muted" }, h("span", { class: "spinner" }), " Getting the Software Depot ID from the tool…"));
   async function loadId() {
@@ -451,7 +521,6 @@ async function viewAccess() {
       }
     } catch (e) { clear(idBox).append(hintBox(e.data && e.data.hint, e.message)); }
   }
-  // 3. activation code
   const val = h("input", { type: "password", autocomplete: "off", placeholder: "Paste the activation code" });
   const remember = h("input", { type: "checkbox", checked: true });
   const isToken = h("input", { type: "checkbox" });
@@ -464,30 +533,23 @@ async function viewAccess() {
     state.session.credential = { set: true, kind, remembered: r.remembered };
     const v = await api("POST", "/api/auth/verify");
     if (!v.ok) {
-      // a code Broadcom rejected must not stay saved (or the step would look done)
-      if (!v.hint || /activation code|token/i.test(v.hint.title)) {
-        await api("DELETE", "/api/auth/credentials"); state.session.credential = { set: false };
-      }
+      if (!v.hint || /activation code|token/i.test(v.hint.title)) { await api("DELETE", "/api/auth/credentials"); state.session.credential = { set: false }; }
       clear(res).append(hintBox(v.hint, v.output)); renderStepper("access"); return;
     }
     val.value = ""; state.replaceCode = false; toast("✓ Broadcom accepted the activation code"); go("folder");
   }, "Checking with Broadcom…")));
   val.addEventListener("keydown", e => { if (e.key === "Enter") save.click(); });
-
   m.append(
-    card(h("div", { class: "sub" }, h("span", { class: "num" }, "1"), h("div", { class: "body" },
-      h("h2", {}, "Your Software Depot ID"), idBox))),
+    card(h("div", { class: "sub" }, h("span", { class: "num" }, "1"), h("div", { class: "body" }, h("h2", {}, "Your Software Depot ID"), idBox))),
     card(h("div", { class: "sub" }, h("span", { class: "num" }, "2"), h("div", { class: "body" },
       h("h2", {}, "Register it on vcf.broadcom.com"),
       h("ol", { class: "steps" },
         h("li", {}, "Open vcf.broadcom.com and sign in."),
         h("li", {}, "Top-left: select the tenant / Site ID that holds your VCF entitlement."),
         h("li", {}, "Go to ", h("b", {}, "Software Depot Registrations → New Registration"), " and paste the ID above."),
-        h("li", {}, "Copy the ", h("b", {}, "activation code"), " it shows you.")),
-      regLink))),
+        h("li", {}, "Copy the ", h("b", {}, "activation code"), " it shows you.")), regLink))),
     card(h("div", { class: "sub" }, h("span", { class: "num" }, "3"), h("div", { class: "body" },
-      h("h2", {}, "Paste the activation code"),
-      field("Activation code", val),
+      h("h2", {}, "Paste the activation code"), field("Activation code", val),
       h("label", { class: "check" }, remember, h("span", {}, "Remember it on this server (encrypted) so I don't have to paste it again")),
       more("I have a legacy download token instead", h("label", { class: "check" }, isToken, h("span", {}, "This is a download token (VCF 5.x style). ESX and artifact downloads still need an activation code."))),
       res))),
@@ -495,12 +557,12 @@ async function viewAccess() {
   loadId();
 }
 
-// ================================================================== step 4: download folder
+// ================================================================== download: folder
 async function viewFolder() {
   const s = S(); const st = settings();
   const m = page("folder", "Where should the downloads go?",
-    "A folder on the VM. VCF binaries are large, so plan for several hundred GB. If you share it as an offline depot later, this folder is what VCF reads.");
-  const path = h("input", { value: st.depot_store || "/var/www/vcf-depot" });
+    "A folder on this server. /var/www/html works best: you can export it as a zip later, and an Apache repository serves it as-is. VCF binaries are large — plan for several hundred GB.");
+  const path = h("input", { value: st.depot_store || "/var/www/html" });
   const picker = folderPicker(path, { dirsOnly: true });
   const usage = h("div");
   async function showUsage() {
@@ -511,12 +573,11 @@ async function viewFolder() {
       if (!u.exists) return usage.append(alertBox("warn", "The folder does not exist yet — it will be created."));
       const pct = u.fs_kb ? Math.round(100 * u.fs_used_kb / u.fs_kb) : 0;
       const bar = h("div", { class: "progress" }, h("div")); bar.firstChild.style.width = pct + "%";
-      usage.append(h("dl", { class: "kv" }, h("dt", {}, "Already downloaded"), h("dd", {}, fmtKB(u.total_kb)),
-        h("dt", {}, "Disk"), h("dd", {}, `${fmtKB(u.fs_avail_kb)} free of ${fmtKB(u.fs_kb)}`)), bar,
-        u.fs_avail_kb < 200 * 1024 * 1024 ? alertBox("warn", h("b", { class: "t" }, "Low disk space"), "Less than 200 GB free. Give the VM a bigger disk or pick a folder on another disk.") : null);
+      usage.append(h("div", { class: "stats" }, h("div", { class: "stat" }, h("b", {}, fmtKB(u.total_kb)), h("span", {}, "already downloaded")),
+        h("div", { class: "stat" }, h("b", {}, fmtKB(u.fs_avail_kb)), h("span", {}, `free of ${fmtKB(u.fs_kb)}`))), bar,
+        u.fs_avail_kb < 200 * 1024 * 1024 ? alertBox("warn", h("b", { class: "t" }, "Low disk space"), "Less than 200 GB free. Give the server a bigger disk or pick a folder on another disk.") : null);
     } catch (e) { usage.append(alertBox("err", e.message)); }
   }
-  // proxy (rare) - collapsed
   const ps = h("input", { value: st.proxy_server || "", placeholder: "proxy.example.com:3128" });
   const phttps = h("input", { type: "checkbox", checked: !!st.proxy_https });
   const pu = h("input", { value: st.proxy_user || "" });
@@ -536,14 +597,11 @@ async function viewFolder() {
     const r = await api("POST", "/api/proxy/ca", { pem: ca.value, alias: "vcfw-proxy-ca" });
     clear(caOut).append(r.rc === 0 ? alertBox("ok", "✓ Certificate trusted by the tool") : hintBox(null, r.output));
   })));
-  const proxy = more("My VM needs a proxy to reach the internet",
+  const proxy = more("This server needs a proxy to reach the internet",
     h("div", { class: "row" }, field("Proxy server (host:port)", ps), field("Proxy user", pu), field("Proxy password", pp, "Kept for this session only")),
-    h("label", { class: "check" }, phttps, h("span", {}, "The proxy itself uses HTTPS")),
-    h("div", { class: "row" }, pBtn),
-    h("h3", {}, "Proxy that inspects HTTPS?"),
-    h("p", { class: "muted small-text" }, "Paste its CA certificate so the tool trusts it."), ca, h("div", { class: "row" }, caBtn), caOut);
+    h("label", { class: "check" }, phttps, h("span", {}, "The proxy itself uses HTTPS")), h("div", { class: "row" }, pBtn),
+    h("h3", {}, "Proxy that inspects HTTPS?"), h("p", { class: "muted small-text" }, "Paste its CA certificate so the tool trusts it."), ca, h("div", { class: "row" }, caBtn), caOut);
   if (st.proxy_server) proxy.open = true;
-
   const cont = h("button", { class: "btn big" }, "Use this folder →");
   cont.addEventListener("click", () => quiet(busy(cont, async () => {
     const p = path.value.trim();
@@ -551,268 +609,412 @@ async function viewFolder() {
     await api("POST", "/api/depot/create", { path: p });
     state.session.settings.depot_store = p; go("choose");
   }, "Preparing folder…")));
-  m.append(card(h("div", { class: "row" }, field("Download folder on the VM", path, "Created for you (with sudo if needed) and owned by your SSH user"), picker.button),
+  m.append(card(h("div", { class: "row" }, field("Download folder on the server", path, "Created for you (with sudo if needed) and owned by your SSH user"), picker.button),
     picker.box, usage), proxy, footer({ back: "access", primary: cont }));
   showUsage();
 }
 
-// ================================================================== step 5: choose downloads
-const WHAT = [
-  { value: "install", title: "VCF installation files", text: "Everything the VCF Installer needs for a new deployment" },
-  { value: "upgrade", title: "Upgrade files", text: "Bundles to upgrade an existing VCF" },
+// ================================================================== download: choose (multi-select + inventory)
+const KINDS = [
+  { value: "install", title: "VCF installation files", text: "Everything the VCF Installer needs for a new deployment", list: "binaries" },
+  { value: "upgrade", title: "Upgrade files", text: "Bundles to upgrade an existing VCF", list: "binaries" },
+  { value: "artifacts", title: "Workload artifacts", text: "Supervisor, VKS, VCF services & CLI (9.1.1+)", list: "artifacts" },
   { value: "esx", title: "ESX patches & drivers", text: "Replaces UMDS for vSphere Lifecycle Manager" },
-  { value: "artifacts", title: "Workload artifacts", text: "Supervisor, VKS, VCF services & CLI (9.1.1+)" },
-  { value: "metadata", title: "Metadata only", text: "Refresh release & compatibility data" },
+  { value: "metadata", title: "Metadata", text: "Release & compatibility data (already part of install/upgrade)" },
 ];
 async function loadReleases() {
   if (state.releases) return state.releases;
   try {
     const r = await api("POST", "/api/run", { command: "releases list", values: {} });
     const vers = new Set();
-    ((r.table && r.table.rows) || []).forEach(row => Object.values(row).forEach(v => { const m = /^\d+\.\d+\.\d+(\.\d+)?$/.exec(String(v).trim()); if (m) vers.add(m[0]); }));
-    if (!vers.size && r.rc === 0) (r.output || "").replace(/\b(\d+\.\d+\.\d+(?:\.\d+)?)\b/g, (_, v) => { if (!/^\d+\.\d+\.\d+\.\d{6,}/.test(v)) vers.add(v); });
+    const t = r.table || { columns: [], rows: [] };
+    const vcol = t.columns.find(c => /version/i.test(c));
+    t.rows.forEach(row => { const v = String((vcol ? row[vcol] : "") || "").trim(); if (/^\d+\.\d+\.\d+(\.\d+)?$/.test(v)) vers.add(v); });
     state.releases = [...vers].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   } catch (_) { state.releases = []; }
   return state.releases;
 }
+async function loadInventory() {
+  try { state.inventory = await api("GET", "/api/depot/inventory"); } catch (_) { state.inventory = null; }
+  return state.inventory;
+}
+function isDownloaded(row, inv) {
+  if (!inv || !inv.exists) return false;
+  if (inv.downloaded_ids.includes(row._id)) return true;
+  const comp = inv.components.find(c => c.name === row._component);
+  const build = ((row._version || "").match(/(\d{6,})$/) || [])[1];
+  return !!(comp && build && comp.files.some(f => f.includes(build)));
+}
+function inventoryCard(inv) {
+  if (!inv || !inv.exists) return card(h("div", { class: "card-title" }, "Already downloaded"), h("p", { class: "muted" }, "Nothing yet — the download folder is empty."));
+  const rows = inv.components.map(c => h("tr", {}, h("td", {}, c.name), h("td", {}, String(c.files.length)), h("td", {}, fmtBytes(c.bytes)),
+    h("td", { class: "muted small-text" }, c.files.slice(0, 3).join(", ") + (c.files.length > 3 ? ` … (+${c.files.length - 3})` : ""))));
+  inv.sections.forEach(sct => rows.push(h("tr", {}, h("td", {}, sct.path), h("td", { class: "muted" }, "—"), h("td", {}, fmtKB(sct.kb)), h("td", {}))));
+  return h("details", { class: "more", open: state.openInventory || null, ontoggle: (e) => { state.openInventory = e.target.open; } },
+    h("summary", {}, `Already downloaded: ${fmtKB(inv.total_kb)} in ${inv.store} · ${inv.components.length} component${inv.components.length === 1 ? "" : "s"}`),
+    h("div", { class: "inner" }, rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Component / folder"), h("th", {}, "Files"), h("th", {}, "Size"), h("th", {}, "Examples"))), h("tbody", {}, rows))) :
+      h("p", { class: "muted" }, "Nothing yet.")));
+}
 async function viewChoose() {
-  const m = page("choose", "What do you want to download?", "Pick what you need. You'll see Broadcom's list before anything is downloaded.");
-  const dl = state.ui.downloads || {};
-  const body = h("div"); const foot = h("div");
-  m.append(choiceCards("what", WHAT, dl.what || "install", (v) => { saveUi({ downloads: { ...(state.ui.downloads || {}), what: v } }); render(v); }), body, foot);
-  function render(what) {
-    clear(body); clear(foot);
-    if (what === "install" || what === "upgrade" || what === "artifacts") bundlesUi(body, foot, what);
-    else if (what === "esx") esxUi(body, foot);
-    else metadataUi(body, foot);
-  }
-  render(dl.what || "install");
-}
-function startedJob(r, title) {
-  saveUi({ last_job: r.job_id, last_job_title: title });
-  go("progress");
-}
-function bundlesUi(body, foot, what) {
-  const kind = what === "artifacts" ? "artifacts" : "binaries";
-  const saved = ((state.ui.downloads || {})[what]) || {};
-  const v = { sku: saved.sku || "VCF", version: saved.version || "", auto: saved.auto !== false };
+  const m = page("choose", "What do you want to download?",
+    "Tick everything you need — the wizard downloads it all in one go. Items you already have are marked and skipped.");
+  const saved = state.ui.downloads2 || {};
+  const sel = { kinds: saved.kinds || ["install"], sku: saved.sku || "VCF", version: saved.version || "", auto: saved.auto !== false, esxForce: false };
+  const invBox = h("div"); m.append(invBox);
+  loadInventory().then(inv => clear(invBox).append(inventoryCard(inv)));
   const verSel = h("select", { "aria-label": "Version" }, h("option", { value: "" }, "Loading versions from Broadcom…"));
-  const verTxt = h("input", { placeholder: "e.g. 9.1.0", value: v.version, hidden: true, "aria-label": "Version" });
+  const verTxt = h("input", { placeholder: "e.g. 9.1.2", value: sel.version, hidden: true, "aria-label": "Version" });
   loadReleases().then(list => {
     clear(verSel);
     if (!list.length) { verSel.hidden = true; verTxt.hidden = false; return; }
     list.forEach(x => verSel.append(h("option", { value: x }, x)));
-    verSel.value = list.includes(v.version) ? v.version : list[0];
+    verSel.value = list.includes(sel.version) ? sel.version : list[0];
   });
-  const autoCb = h("input", { type: "checkbox", checked: v.auto });
-  const extraOpts = (catalogCmd(kind + " list") || { options: [] }).options.filter(o => o.group === "Filters" &&
-    !["sku", "vcf-version", "type", "automated-install", "id", "download-spec-file"].includes(o.name));
-  const extraForm = optionForm(extraOpts, saved.extra || {});
-  const out = h("div");
-  let selected = [], rows = [];
+  const autoCb = h("input", { type: "checkbox", checked: sel.auto });
+  const autoRow = h("label", { class: "check" }, autoCb, h("span", {}, h("b", {}, "Installation: only what the VCF Installer needs"), h("br"), h("span", { class: "muted small-text" }, "Recommended. Optional components can be added later.")));
+  const productRow = h("div", { class: "row" },
+    h("div", { class: "field", style: "flex:0 0 auto;min-width:0" }, h("label", {}, "Product"), segmented(["VCF", "VVF"], sel.sku, (x) => { sel.sku = x; })),
+    field("Version", h("div", {}, verSel, verTxt)));
+  const lists = h("div");
+  const summary = h("div");
+  const results = {};   // kind -> { rows, selected:Set }
+  const showBtn = h("button", { class: "btn" }, "Show what's available");
   const dlBtn = h("button", { class: "btn big", disabled: true }, "Download");
-  function updateBtn() {
-    const gb = rows.filter(r => selected.includes(r._id)).reduce((a, r) => a + sizeToGB(r._size), 0);
-    clear(dlBtn).append(selected.length ? `Download ${selected.length} item${selected.length > 1 ? "s" : ""}` + (gb ? ` (${gb.toFixed(1)} GB)` : "") : "Show the list first");
-    dlBtn.disabled = !selected.length;
+  const needsList = () => sel.kinds.some(k => KINDS.find(x => x.value === k).list);
+  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked } }); }
+  function refreshShape() {
+    autoRow.hidden = !sel.kinds.includes("install");
+    productRow.hidden = showBtn.hidden = !needsList();
+    for (const k of Object.keys(results)) if (!sel.kinds.includes(k)) { delete results[k]; }
+    drawLists(); updateSummary();
   }
-  const show = h("button", { class: "btn" }, "Show what's available");
-  show.addEventListener("click", () => quiet(busy(show, async () => {
+  function updateSummary() {
+    const parts = []; let gb = 0, ready = true; const counted = new Set();
+    for (const k of sel.kinds) {
+      const kd = KINDS.find(x => x.value === k);
+      if (kd.list) {
+        const r = results[k];
+        if (!r) { ready = false; continue; }
+        const picked = r.rows.filter(x => r.selected.has(x._id));
+        picked.forEach(x => { if (!counted.has(x._id)) { counted.add(x._id); gb += sizeToGB(x._size); } });
+        if (picked.length) parts.push(`${kd.title} (${picked.length})`);
+      } else parts.push(kd.title);
+    }
+    clear(summary);
+    if (!sel.kinds.length) { dlBtn.disabled = true; clear(dlBtn).append("Tick something to download"); return; }
+    if (!ready) { dlBtn.disabled = true; clear(dlBtn).append("Show the lists first"); return; }
+    dlBtn.disabled = !parts.length;
+    clear(dlBtn).append(parts.length ? "Download all" + (gb ? ` (${gb.toFixed(1)} GB)` : "") : "Nothing selected");
+    if (parts.length) summary.append(h("div", { class: "summary" }, h("div", { class: "what" }, h("b", {}, "Your download: "), parts.join(" + ")),
+      gb ? h("span", { class: "badge" }, `${gb.toFixed(1)} GB`) : null));
+  }
+  function drawLists() {
+    clear(lists);
+    for (const k of sel.kinds) {
+      const kd = KINDS.find(x => x.value === k); const r = results[k];
+      if (!kd.list || !r) continue;
+      if (r.error) { lists.append(h("h3", {}, kd.title), hintBox(r.error.hint, r.error.output)); continue; }
+      if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for this version and product.")); continue; }
+      const have = r.rows.filter(x => x._have).length;
+      lists.append(h("h3", {}, `${kd.title} — ${r.rows.length} available` + (have ? `, ${have} already downloaded` : "")),
+        renderTable(r.table, { selectable: true, idCol: r.idKey, preselect: [...r.selected],
+          rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : "",
+          extraCol: { title: "", cell: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? h("span", { class: "badge have" }, "✓ Downloaded") : "" },
+          onSelect: (ids) => { r.selected = new Set(ids); updateSummary(); } }));
+    }
+  }
+  showBtn.addEventListener("click", () => quiet(busy(showBtn, async () => {
+    persist();
     const version = verTxt.hidden ? verSel.value : verTxt.value.trim();
-    const extra = collect(extraForm);
-    const values = { sku: v.sku, ...extra };
-    if (version) values["vcf-version"] = version;
-    if (kind === "binaries") { values.type = what === "upgrade" ? "UPGRADE" : "INSTALL"; if (what === "install" && autoCb.checked) values["automated-install"] = true; }
-    saveUi({ downloads: { ...(state.ui.downloads || {}), what, [what]: { sku: v.sku, version, auto: autoCb.checked, extra } } });
-    const r = await api("POST", "/api/run", { command: kind + " list", values });
-    clear(out); rows = []; selected = []; updateBtn();
-    if (r.rc !== 0) return out.append(hintBox(r.hint, r.output));
-    const t = r.table;
-    if (!t || !t.rows.length) return out.append(alertBox("info", "Nothing matches. Try another version or fewer filters."),
-      h("details", { class: "raw" }, h("summary", {}, "Show tool output"), h("pre", { class: "out" }, r.output)));
-    const idKey = t.columns.find(c => /^(bundle\s*)?id$/i.test(c)) || t.columns.find(c => /id/i.test(c));
-    const sizeKey = t.columns.find(c => /size/i.test(c));
-    rows = t.rows.map(x => ({ ...x, _id: x[idKey], _size: sizeKey ? x[sizeKey] : "" }));
-    selected = rows.map(x => x._id).filter(Boolean);                 // everything selected by default
-    out.append(h("h3", {}, `${rows.length} item${rows.length > 1 ? "s" : ""} available — all selected`),
-      renderTable(t, { selectable: true, idCol: idKey, preselect: selected, onSelect: (ids) => { selected = ids; updateBtn(); } }),
-      h("details", { class: "raw" }, h("summary", {}, "Show tool output"), h("pre", { class: "out" }, r.output)));
-    updateBtn();
+    await loadInventory(); clear(invBox).append(inventoryCard(state.inventory));
+    for (const k of sel.kinds) {
+      const kd = KINDS.find(x => x.value === k);
+      if (!kd.list) continue;
+      const values = { sku: sel.sku };
+      if (version) values["vcf-version"] = version;
+      if (kd.list === "binaries") { values.type = k === "upgrade" ? "UPGRADE" : "INSTALL"; if (k === "install" && autoCb.checked) values["automated-install"] = true; }
+      const r = await api("POST", "/api/run", { command: kd.list + " list", values });
+      if (r.rc !== 0) { results[k] = { rows: [], selected: new Set(), error: { hint: r.hint, output: r.output } }; continue; }
+      const t = r.table || { columns: [], rows: [] };
+      const idKey = t.columns.find(c => /^(bundle\s*)?id$/i.test(c)) || t.columns.find(c => /id/i.test(c));
+      const compKey = t.columns.find(c => /^component$/i.test(c)) || t.columns.find(c => /component|name/i.test(c));
+      const verKey = t.columns.find(c => /^version$/i.test(c));
+      const sizeKey = t.columns.find(c => /size/i.test(c));
+      const rows = t.rows.map(x => ({ _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "" }));
+      rows.forEach(x => { x._have = isDownloaded(x, state.inventory); });
+      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have).map(x => x._id)) };
+    }
+    drawLists(); updateSummary();
   }, "Asking Broadcom…")));
   dlBtn.addEventListener("click", () => quiet(busy(dlBtn, async () => {
-    const r = await api("POST", "/api/downloads/start", { kind, ids: selected });
-    startedJob(r, `${WHAT.find(w => w.value === what).title} (${selected.length})`);
+    persist();
+    const items = [];
+    for (const k of sel.kinds) {
+      const kd = KINDS.find(x => x.value === k);
+      if (kd.list) { const r = results[k]; const ids = r.rows.filter(x => r.selected.has(x._id)).map(x => x._id); if (ids.length) items.push({ type: kd.list, ids }); }
+      else if (k === "esx") items.push({ type: "esx", force: esxForce.checked });
+      else items.push({ type: "metadata" });
+    }
+    // merge binaries from install + upgrade into one step (one tool run)
+    const merged = []; const byType = {};
+    for (const it of items) {
+      if (it.ids && byType[it.type]) byType[it.type].ids = [...new Set([...byType[it.type].ids, ...it.ids])];
+      else { const c = { ...it }; if (it.ids) byType[it.type] = c; merged.push(c); }
+    }
+    const r = await api("POST", "/api/downloads/batch", { items: merged });
+    saveUi({ job_download: r.job_id }); go("progress");
   }, "Starting…")));
-  body.append(card(
-    h("div", { class: "row" },
-      h("div", { class: "field", style: "flex:0 0 auto;min-width:0" }, h("label", {}, "Product"), segmented(["VCF", "VVF"], v.sku, (x) => { v.sku = x; })),
-      field("Version", h("div", {}, verSel, verTxt))),
-    what === "install" ? h("label", { class: "check" }, autoCb, h("span", {}, h("b", {}, "Only what the VCF Installer needs"), h("br"), h("span", { class: "muted small-text" }, "Recommended. Optional components can be added later."))) : null,
-    extraOpts.length ? more("More filters", extraForm) : null,
-    h("div", { class: "row" }, show)), out);
-  updateBtn();
-  foot.append(footer({ back: "folder", primary: dlBtn }));
-}
-function esxUi(body, foot) {
-  const out = h("div");
-  const force = h("input", { type: "checkbox" });
-  const dis = h("input", { placeholder: "e.g. embeddedEsx-6.7-INTL, armEsx-9.1-INTL" });
-  const cfgOut = h("div");
-  const cfg = h("button", { class: "btn ghost small" }, "Show which ESX platforms are included");
-  cfg.addEventListener("click", () => quiet(busy(cfg, async () => {
-    const r = await api("POST", "/api/run", { command: "esx configuration", values: { get: true } });
-    clear(cfgOut).append(r.rc === 0 ? h("pre", { class: "out" }, r.output) : hintBox(r.hint, r.output));
-  })));
-  const apply = h("button", { class: "btn ghost small" }, "Skip these platforms");
-  apply.addEventListener("click", () => quiet(busy(apply, async () => {
-    if (!dis.value.trim()) throw new Error("Enter at least one platform name");
-    const r = await api("POST", "/api/run", { command: "esx configuration", values: { "disable-host": dis.value.trim() } });
-    clear(cfgOut).append(r.rc === 0 ? alertBox("ok", "✓ Saved") : hintBox(r.hint, r.output));
-  })));
-  const start = h("button", { class: "btn big" }, "Download ESX patches");
-  start.addEventListener("click", () => quiet(busy(start, async () => {
-    const r = await api("POST", "/api/run", { command: "esx download", values: force.checked ? { force: true } : {} });
-    if (!r.job_id) { clear(out).append(hintBox(r.hint, r.output)); return; }
-    startedJob(r, "ESX patches & drivers");
-  }, "Starting…")));
-  body.append(card(h("p", {}, "Downloads ESX patches, drivers and their metadata for vSphere Lifecycle Manager. Needs an activation code."),
-    more("Save space: skip ESX platforms you don't use",
-      h("p", { class: "muted small-text" }, "Older or special platforms (6.7, DPU/esxio, Arm) take a lot of space."), h("div", { class: "row" }, cfg), cfgOut,
-      h("div", { class: "row" }, field("Platforms to skip", dis), apply)),
-    more("Start from scratch", h("label", { class: "check" }, force, h("span", {}, "Delete existing ESX content in the download folder first")))), out);
-  foot.append(footer({ back: "folder", primary: start }));
-}
-function metadataUi(body, foot) {
-  const start = h("button", { class: "btn big" }, "Download metadata");
-  start.addEventListener("click", () => quiet(busy(start, async () => startedJob(await api("POST", "/api/run", { command: "metadata download", values: {} }), "Metadata"), "Starting…")));
-  body.append(card(h("p", {}, "Refreshes the release manifest, product catalog and vSAN compatibility data. Installation and upgrade downloads already include it.")));
-  foot.append(footer({ back: "folder", primary: start }));
+  const esxForce = h("input", { type: "checkbox" });
+  const esxOpts = more("ESX options", h("label", { class: "check" }, esxForce, h("span", {}, "Start ESX from scratch (delete existing ESX content in the download folder first)")),
+    h("p", { class: "muted small-text" }, "To skip ESX platforms you don't use (6.7, DPU, Arm), use Expert tools → All tool commands → esx configuration."));
+  m.append(
+    card(h("h2", {}, "1. Tick what you need"),
+      choiceCards("kinds", KINDS, sel.kinds, (v) => { sel.kinds = v; persist(); refreshShape(); esxOpts.hidden = !v.includes("esx"); }, { multi: true }),
+      esxOpts),
+    card(h("h2", {}, "2. Product and version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
+      h("p", { class: "muted small-text", hidden: needsList() || null }, "ESX patches and metadata don't need a version.")),
+    lists, summary, footer({ back: "folder", primary: dlBtn }));
+  esxOpts.hidden = !sel.kinds.includes("esx");
+  refreshShape();
 }
 
-// ================================================================== step 6: progress
-async function viewProgress() {
-  const m = page("progress", "Download progress", "Downloads run on the VM — you can close this page and come back later.");
-  const box = h("div"); const hist = h("div"); m.append(box, hist);
-  let jobs = [];
-  try { jobs = (await api("GET", "/api/jobs")).jobs; } catch (e) { box.append(alertBox("err", e.message)); }
-  const id = state.ui.last_job && jobs.some(j => j.id === state.ui.last_job) ? state.ui.last_job : (jobs[0] && jobs[0].id);
-  if (!id) {
-    box.append(card(h("p", {}, "Nothing is downloading yet.")));
-    m.append(footer({ back: "choose", primary: nextBtn("Choose downloads →", "choose") }));
-    return;
-  }
-  const job = jobs.find(j => j.id === id) || {};
+// ================================================================== generic job progress
+function jobPanel(jid, { title, onDone } = {}) {
   const pctEl = h("span", { class: "pct" }, ""); const stEl = h("span", { class: "badge" });
   const bar = h("div", { class: "progress indeterminate" }, h("div"));
   const act = h("div", { class: "activity" }, "Starting…");
   const elapsed = h("span", { class: "muted small-text" });
   const result = h("div"); const pre = h("pre", { class: "out tall" });
-  const cancel = h("button", { class: "btn danger small" }, "Cancel download");
-  cancel.addEventListener("click", async () => { if (confirm("Cancel this download? Files already downloaded are kept.")) { await api("POST", `/api/jobs/${id}/cancel`); toast("Cancel requested"); } });
-  const after = h("div");
-  box.append(h("div", { class: "card focus" },
-    h("div", { class: "row", style: "justify-content:space-between;align-items:center" }, h("h2", { style: "margin:0" }, job.title || "Download"), stEl),
+  const cancel = h("button", { class: "btn danger small" }, "Cancel");
+  cancel.addEventListener("click", async () => { if (confirm("Cancel this job? Files already written are kept.")) { await api("POST", `/api/jobs/${jid}/cancel`); toast("Cancel requested"); } });
+  const titleEl = h("h2", { style: "margin:0" }, title || "Working");
+  const box = h("div", { class: "card focus" },
+    h("div", { class: "row center", style: "justify-content:space-between" }, titleEl, stEl),
     h("div", { class: "bigstat" }, pctEl, elapsed), bar, act, h("div", { class: "row" }, cancel), result,
-    h("details", { class: "raw" }, h("summary", {}, "Show details (tool output)"), pre)), after);
-  let offset = 0; const started = (job.created || Date.now() / 1000) * 1000;
+    h("details", { class: "raw" }, h("summary", {}, "Show details (log)"), pre));
+  let offset = 0;
   async function tick() {
     try {
-      const s = await api("GET", `/api/jobs/${id}`);
-      const lg = await api("GET", `/api/jobs/${id}/log?offset=${offset}`);
+      const s = await api("GET", `/api/jobs/${jid}`);
+      const lg = await api("GET", `/api/jobs/${jid}/log?offset=${offset}`);
       if (lg.data) { pre.append(lg.data); offset = lg.next_offset; pre.scrollTop = pre.scrollHeight; }
       const text = pre.textContent;
       const pcts = [...text.matchAll(/(\d{1,3}(?:\.\d+)?)\s?%/g)];
-      const lines = text.split(/\r?\n|\r/).map(x => x.trim()).filter(x => x && !/^\$ /.test(x) && !/^\*+/.test(x));
+      const lines = text.split(/\r?\n|\r/).map(x => x.trim()).filter(x => x && !/^[$#] /.test(x) && !/^\*+/.test(x) && !/^-----/.test(x) && !/^[A-Za-z0-9+/=]{40,}$/.test(x));
       if (lines.length) act.textContent = lines[lines.length - 1];
+      const step = [...text.matchAll(/===== (Step \d+ of \d+)/g)].pop();
+      if (step) titleEl.textContent = `${title || "Working"} — ${step[1]}`;
       const running = s.state === "running" || s.state === "starting";
       stEl.className = "badge " + s.state;
-      stEl.textContent = { running: "Downloading", starting: "Starting", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Interrupted" }[s.state] || s.state;
+      stEl.textContent = { running: "Running", starting: "Starting", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Interrupted" }[s.state] || s.state;
       if (pcts.length) { bar.classList.remove("indeterminate"); const p = Math.min(100, parseFloat(pcts[pcts.length - 1][1])); bar.firstChild.style.width = p + "%"; pctEl.textContent = Math.round(p) + "%"; }
+      const begin = s.started ? Date.parse(s.started) : Date.now();
       const end = s.finished ? Date.parse(s.finished) : Date.now();
-      const begin = s.started ? Date.parse(s.started) : started;
       const secs = Math.max(0, Math.round((end - begin) / 1000));
-      elapsed.textContent = isNaN(secs) ? "" : (running ? "running for " : "took ") + (secs >= 60 ? `${Math.floor(secs / 60)} min ` : "") + `${secs % 60} s`;
+      elapsed.textContent = isNaN(secs) ? "" : (running ? "running for " : "took ") + (secs >= 3600 ? `${Math.floor(secs / 3600)} h ` : "") + (secs >= 60 ? `${Math.floor(secs % 3600 / 60)} min ` : "") + `${secs % 60} s`;
       cancel.hidden = !running;
       if (!running) {
         stopPollers();
         bar.classList.remove("indeterminate");
-        if (s.state === "succeeded") {
-          bar.firstChild.style.width = "100%"; pctEl.textContent = "100%";
-          clear(result).append(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`));
-        } else {
-          clear(result).append(hintBox(s.hint || { title: s.state === "cancelled" ? "The download was cancelled" : "The download did not finish",
-            fix: "Open the details below to see what the tool reported, then start the download again." }, null));
-        }
-        clear(after).append(footer({ back: "choose",
-          secondary: h("button", { class: "btn ghost", onclick: () => go("choose") }, "Download more"),
-          primary: s.state === "succeeded" ? nextBtn("Share as offline depot →", "share") : h("button", { class: "btn big", onclick: () => go("choose") }, "Try again") }));
+        if (s.state === "succeeded") { bar.firstChild.style.width = "100%"; pctEl.textContent = "100%"; }
+        else clear(result).append(hintBox(s.hint || { title: s.state === "cancelled" ? "Cancelled" : "This did not finish",
+          fix: "Open the log below to see what happened, fix the cause and try again." }, null));
+        if (onDone) onDone(s, text, result);
       }
     } catch (e) { stopPollers(); toast(e.message, true); }
   }
-  await tick();
-  if (!cancel.hidden) state.pollers.push(setInterval(tick, 2000));
-  if (jobs.length > 1) hist.append(more(`Earlier downloads (${jobs.length - 1})`, jobsTable(jobs.filter(j => j.id !== id), (jid) => { saveUi({ last_job: jid }); route(); })));
+  tick().then(() => { if (!cancel.hidden) state.pollers.push(setInterval(tick, 2000)); });
+  return box;
 }
-function jobsTable(jobs, onOpen) {
-  const tb = h("tbody");
-  jobs.forEach(j => tb.append(h("tr", { style: "cursor:pointer", onclick: () => onOpen(j.id) },
-    h("td", {}, h("span", { class: "badge " + j.state }, j.state)), h("td", {}, j.title), h("td", { class: "muted" }, new Date(j.created * 1000).toLocaleString()))));
-  return h("div", { class: "table-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", {}, "State"), h("th", {}, "Download"), h("th", {}, "Started"))), tb));
+async function pickJob(key, prefix) {
+  let jobs = [];
+  try { jobs = (await api("GET", "/api/jobs")).jobs; } catch (_) {}
+  const mine = jobs.filter(j => prefix.test(j.key || ""));
+  const id = state.ui[key] && jobs.some(j => j.id === state.ui[key]) ? state.ui[key] : (mine[0] && mine[0].id);
+  return { id, job: jobs.find(j => j.id === id), others: mine.filter(j => j.id !== id) };
+}
+function historyBox(others, key) {
+  if (!others.length) return null;
+  return more(`Earlier runs (${others.length})`, jobsTable(others, (jid) => { saveUi({ [key]: jid }); route(); }));
 }
 
-// ================================================================== step 7: share as offline depot
-async function viewShare() {
-  const s = S(); const dw = settings().depot_web || {};
+// ================================================================== download: progress
+async function viewProgress() {
+  const m = page("progress", "Download progress", "Downloads run on the server — you can close this page and come back later.");
+  const { id, job, others } = await pickJob("job_download", /download|binaries|artifacts|esx|metadata/);
+  if (!id) { m.append(card(h("p", {}, "Nothing is downloading yet.")), footer({ back: "choose", primary: nextBtn("Choose downloads →", "choose") })); return; }
+  const after = h("div");
+  m.append(jobPanel(id, { title: job ? job.title : "Download", onDone: (s, _t, result) => {
+    if (s.state === "succeeded") result.append(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`));
+    state.inventory = null;
+    clear(after).append(footer({ back: "choose",
+      secondary: h("button", { class: "btn ghost", onclick: () => go("choose") }, s.state === "succeeded" ? "Download more" : "Try again"),
+      primary: s.state === "succeeded" ? h("button", { class: "btn big", onclick: () => { setMode("export"); go("export"); } }, "Export as a zip →") : null }));
+  } }), after, historyBox(others, "job_download"));
+}
+
+// ================================================================== export
+async function viewExport() {
+  const s = S(); const ex = settings().export || {};
+  const m = page("export", "Export the depot as a zip",
+    "Packs the folder into one .zip you can carry into the air-gapped site (USB disk, scp, …). On the other side, choose “Set up an offline repository”.");
+  const src = h("input", { value: ex.source || settings().depot_store || "/var/www/html" });
+  const srcPicker = folderPicker(src, { dirsOnly: true });
+  const dest = h("input", { value: ex.dest || `/home/${s.username}/vcf-depot-${today()}.zip` });
+  const destDir = h("input", { hidden: true });
+  const destPicker = folderPicker(destDir, { dirsOnly: true, onChange: (d) => { const name = (dest.value.split("/").pop() || `vcf-depot-${today()}.zip`); dest.value = d.replace(/\/$/, "") + "/" + name; } });
+  const withApache = h("input", { type: "checkbox", checked: ex.include_apache !== false });
+  const info = h("div");
+  async function sizes() {
+    clear(info);
+    try {
+      const u = await api("GET", "/api/depot/usage?store_path=" + encodeURIComponent(src.value.trim()));
+      if (!u.exists) return info.append(alertBox("warn", "This folder does not exist on the server."));
+      info.append(h("div", { class: "stats" }, h("div", { class: "stat" }, h("b", {}, fmtKB(u.total_kb)), h("span", {}, "to export"))),
+        alertBox("info", "The zip needs about the same free space where you save it. Files are stored as-is (VCF binaries are already compressed), so exporting is as fast as your disk."));
+    } catch (e) { info.append(alertBox("err", e.message)); }
+  }
+  src.addEventListener("change", sizes);
+  const start = h("button", { class: "btn big" }, "Create the zip");
+  start.addEventListener("click", () => quiet(busy(start, async () => {
+    if (!/\.zip$/i.test(dest.value.trim())) throw new Error("The file name must end with .zip");
+    const r = await api("POST", "/api/export/start", { source: src.value.trim(), dest: dest.value.trim(), include_apache: withApache.checked });
+    state.session.settings.export = { source: src.value.trim(), dest: dest.value.trim(), include_apache: withApache.checked };
+    saveUi({ job_export: r.job_id }); go("exportrun");
+  }, "Starting…")));
+  m.append(card(h("div", { class: "row" }, field("Folder to export", src, "Usually your download folder, e.g. /var/www/html"), srcPicker.button), srcPicker.box, info),
+    card(h("div", { class: "row" }, field("Save the zip as", dest, "On this server"), destPicker.button), destPicker.box,
+      h("label", { class: "check" }, withApache, h("span", {}, h("b", {}, "Include Apache for an offline install"), h("br"),
+        h("span", { class: "muted small-text" }, "Adds the Apache packages (about 50 MB) so the air-gapped server can install the web server without internet. Works when both servers run the same Ubuntu/Debian release.")))),
+    footer({ back: "server", primary: start }));
+  sizes();
+}
+async function viewExportRun() {
+  const m = page("exportrun", "Creating the zip", "This runs on the server — you can close this page and come back later.");
+  const { id, job, others } = await pickJob("job_export", /^export$/);
+  if (!id) { m.append(card(h("p", {}, "No export yet.")), footer({ back: "export", primary: nextBtn("Choose what to export →", "export") })); return; }
+  const after = h("div");
+  m.append(jobPanel(id, { title: job ? job.title : "Export", onDone: (s, text, result) => {
+    const zp = (text.match(/EXPORT_ZIP=(.+)/) || [])[1] || (job && job.zip);
+    const bytes = +((text.match(/EXPORT_BYTES=(\d+)/) || [])[1] || 0);
+    if (s.state === "succeeded" && zp) {
+      result.append(h("div", { class: "card ok" }, h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), "Your zip is ready"),
+        h("dl", { class: "kv" }, h("dt", {}, "File"), h("dd", { class: "mono" }, zp, " ", h("button", { class: "btn small ghost", onclick: () => copy(zp) }, "Copy")),
+          h("dt", {}, "Size"), h("dd", {}, fmtBytes(bytes))),
+        h("div", { class: "row" }, h("a", { class: "btn ghost", href: "/api/fs/download?path=" + encodeURIComponent(zp) }, "Download to this computer")),
+        h("p", { class: "muted small-text" }, "For large depots, copying straight from the server is faster: ", h("code", {}, `scp ${S().username}@${S().host}:${zp} .`)),
+        h("h3", {}, "Next, on the air-gapped side"),
+        h("ol", { class: "steps" }, h("li", {}, "Copy the zip to the air-gapped server (or upload it in the wizard)."),
+          h("li", {}, "Open this wizard, choose ", h("b", {}, "Set up an offline repository"), " and pick that server."))));
+    }
+    clear(after).append(footer({ back: "export", primary: s.state === "succeeded" ? h("button", { class: "btn big", onclick: () => { setMode("repo"); go("server"); } }, "Set up the repository →") : null }));
+  } }), after, historyBox(others, "job_export"));
+}
+
+// ================================================================== repo: source
+async function viewSource() {
+  const s = S(); const rs = state.ui.repo_source || {};
+  const m = page("source", "Where are the depot files?", "The zip you exported on the download server — or a folder on this server that already holds the depot.");
+  let kind = rs.kind || "zip";
+  const body = h("div");
+  m.append(card(h("h2", {}, "The depot files are…"), choiceCards("srckind", [
+    { value: "zip", title: "A zip already on this server", text: "Copied with USB / scp — fastest for big depots" },
+    { value: "upload", title: "A zip on this computer", text: "Upload it through the browser" },
+    { value: "folder", title: "A folder on this server", text: "Already unpacked (e.g. downloads in /var/www/html)" },
+  ], kind, (v) => { kind = v; draw(); }), body));
+  const cont = h("button", { class: "btn big" }, "Continue →");
+  m.append(footer({ back: "server", primary: cont }));
+  let getValue = () => null;
+  function draw() {
+    clear(body);
+    if (kind === "zip") {
+      const zp = h("input", { placeholder: `/home/${s.username}/vcf-depot.zip`, value: rs.zip || "" });
+      const pk = folderPicker(zp, { fileMatch: /\.zip$/i, fileOnly: true });
+      body.append(h("div", { class: "row" }, field("Zip file on this server", zp, "Browse and click the .zip"), pk.button), pk.box);
+      getValue = () => { if (!/^\/.*\.zip$/i.test(zp.value.trim())) throw new Error("Pick the .zip file"); return { kind, zip: zp.value.trim(), ready: true }; };
+    } else if (kind === "upload") {
+      const file = h("input", { type: "file", accept: ".zip,application/zip" });
+      const dir = h("input", { value: `/home/${s.username}` });
+      const pk = folderPicker(dir, { dirsOnly: true });
+      const prog = h("div", { class: "progress", hidden: true }, h("div"));
+      const status = h("div", { class: "muted small-text" });
+      const up = h("button", { class: "btn" }, "Upload");
+      let uploaded = rs.kind === "upload" && rs.zip ? rs.zip : null;
+      if (uploaded) status.textContent = "Uploaded: " + uploaded;
+      up.addEventListener("click", () => {
+        const f = file.files[0];
+        if (!f) return toast("Choose the .zip first", true);
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", `/api/fs/upload-raw?dir=${encodeURIComponent(dir.value.trim())}&name=${encodeURIComponent(f.name.replace(/[^A-Za-z0-9._-]/g, "_"))}`);
+        xhr.setRequestHeader("X-Wizzard", "1");
+        prog.hidden = false; up.disabled = true; const t0 = Date.now();
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) { prog.firstChild.style.width = (100 * e.loaded / e.total) + "%";
+          const rate = e.loaded / Math.max(1, (Date.now() - t0) / 1000); status.textContent = `${fmtBytes(e.loaded)} of ${fmtBytes(e.total)} · ${fmtBytes(rate)}/s`; } };
+        xhr.onload = () => { up.disabled = false;
+          if (xhr.status !== 200) { status.textContent = ""; return toast("Upload failed: " + xhr.responseText, true); }
+          uploaded = JSON.parse(xhr.responseText).path; status.textContent = "✓ Uploaded: " + uploaded; toast("Upload complete"); };
+        xhr.onerror = () => { up.disabled = false; toast("Upload failed", true); };
+        xhr.send(f);
+      });
+      body.append(h("div", { class: "row" }, field("Zip on this computer", file), field("Save it in this server folder", dir), pk.button), pk.box, prog, status,
+        h("div", { class: "row" }, up), alertBox("info", "Very large zips upload faster with scp or a USB disk — then choose “A zip already on this server”."));
+      getValue = () => { if (!uploaded) throw new Error("Upload the zip first"); return { kind, zip: uploaded, ready: true }; };
+    } else {
+      const fd = h("input", { value: rs.folder || settings().depot_store || "/var/www/html" });
+      const pk = folderPicker(fd, { dirsOnly: true });
+      body.append(h("div", { class: "row" }, field("Depot folder on this server", fd, "Must contain PROD/…"), pk.button), pk.box);
+      getValue = () => { if (!fd.value.trim().startsWith("/")) throw new Error("Pick the folder"); return { kind, folder: fd.value.trim(), ready: true }; };
+    }
+  }
+  draw();
+  cont.addEventListener("click", () => { try { saveUi({ repo_source: getValue() }); go("webserver"); } catch (e) { toast(e.message, true); } });
+}
+
+// ================================================================== repo: web server
+async function viewWebServer() {
+  const s = S(); const rs = state.ui.repo_source || {}; const rp = settings().repo || {};
   if (!state.env) { try { state.env = await api("GET", "/api/env"); } catch (_) {} }
   const ips = ((state.env && state.env.IPS) || "").trim().split(/\s+/).filter(Boolean);
-  const m = page("share", "Share the downloads as an offline depot",
-    "Optional. Publishes the download folder over HTTPS so VCF Installer, VCF Operations or SDDC Manager can install and upgrade from it.");
-  const name = h("input", { value: dw.server_name || (state.env && state.env.HOSTNAME) || "" });
-  const ip = h("input", { value: dw.ip || ips[0] || s.host });
-  let mode = dw.mode || "https-basic";
-  const user = h("input", { value: dw.username || "vcfdepot" });
+  const m = page("webserver", "Set up the web server",
+    "The wizard installs Apache, unpacks the depot into the web folder and protects it the way VCF expects.");
+  const name = h("input", { value: rp.server_name || (state.env && state.env.HOSTNAME) || "" });
+  const ip = h("input", { value: rp.ip || ips[0] || s.host });
+  const web = h("input", { value: rs.kind === "folder" ? rs.folder : (rp.web_root || "/var/www/html") });
+  const webPk = folderPicker(web, { dirsOnly: true });
+  let mode = rp.mode || "https-basic";
+  const user = h("input", { value: rp.username || "vcfdepot" });
   const pw = h("input", { type: "password", autocomplete: "new-password", placeholder: "choose a password for VCF to use" });
   const needSudoPw = !(state.env && /nopasswd/i.test(state.env.SUDO || "")) && !s.sudo_password_in_memory;
   const sudo = h("input", { type: "password", autocomplete: "off", placeholder: "sudo password for " + s.username });
-  const port = h("input", { type: "number", placeholder: "default", value: dw.port || "" });
+  const port = h("input", { type: "number", placeholder: "default", value: rp.port || "" });
   const cert = h("textarea", { placeholder: "CA-signed certificate chain (PEM)" });
   const key = h("textarea", { placeholder: "private key (PEM)" });
   const regen = h("input", { type: "checkbox" });
-  const authBox = h("div", { class: "row", hidden: mode !== "https-basic" }, field("User name for VCF", user), field("Password for VCF", pw, "Stored on the VM only as a hash"));
+  const authBox = h("div", { class: "row", hidden: mode !== "https-basic" }, field("User name for VCF", user), field("Password for VCF", pw, "Stored on the server only as a hash"));
   const out = h("div");
-  const body = () => ({ server_name: name.value.trim(), ip: ip.value.trim(), depot_root: settings().depot_store || "/var/www/vcf-depot", mode,
-    port: port.value ? +port.value : null, username: user.value.trim(), basic_password: pw.value || null,
-    sudo_password: sudo.value || null, cert_pem: cert.value.trim() || null, key_pem: key.value.trim() || null, regenerate_cert: regen.checked });
-  const pub = h("button", { class: "btn big" }, dw.url ? "Update depot" : "Publish depot");
-  pub.addEventListener("click", () => quiet(busy(pub, async () => {
-    if (mode === "https-basic" && !pw.value) throw new Error("Choose a password for VCF");
-    const r = await api("POST", "/api/depot-web/apply", body()); pw.value = sudo.value = "";
-    clear(out);
-    if (r.rc !== 0) { out.append(hintBox({ title: "Setting up the web server failed", fix: "See the details for the exact error." }, r.output)); return; }
-    state.session.settings.depot_web = { server_name: name.value.trim(), ip: ip.value.trim(), mode, username: user.value.trim(), url: r.url };
-    renderStepper("share");
-    const dlCert = r.certificate_pem ? h("button", { class: "btn ghost small", onclick: () => {
-      const a = h("a", { href: URL.createObjectURL(new Blob([r.certificate_pem], { type: "application/x-pem-file" })), download: "vcf-offline-depot.crt" }); a.click(); } }, "Download certificate") : null;
-    out.append(h("div", { class: "card ok" }, h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), "Your offline depot is online"),
-      h("dl", { class: "kv" }, h("dt", {}, "Depot URL"), h("dd", {}, r.url, " ", h("button", { class: "btn small ghost", onclick: () => copy(r.url) }, "Copy")),
-        r.username ? [h("dt", {}, "User name"), h("dd", {}, r.username), h("dt", {}, "Password"), h("dd", {}, "the one you chose")] : null,
-        r.certificate_sha256 ? [h("dt", {}, "Certificate SHA-256"), h("dd", { class: "mono" }, r.certificate_sha256)] : null), dlCert,
-      h("h3", {}, "Now point VCF at it"),
-      h("ol", { class: "steps" },
-        h("li", {}, h("b", {}, "VCF Installer: "), "Depot Settings and Binary Management → Offline Depot → Configure."),
-        h("li", {}, h("b", {}, "VCF Operations 9.x: "), "Fleet Management → Lifecycle → VCF Management → Depot Configuration → Offline Depot."),
-        h("li", {}, h("b", {}, "SDDC Manager 5.2: "), "Administration → Online Depot → Offline Depot."),
-        h("li", {}, "Using the self-signed certificate? Import it into the VCF appliance's trust store first.")),
-      h("details", { class: "raw" }, h("summary", {}, "Show setup log"), h("pre", { class: "out" }, r.output))));
-  }, "Publishing…")));
-  const test = h("button", { class: "btn ghost" }, "Test the depot");
-  test.addEventListener("click", () => quiet(busy(test, async () => {
-    const r = await api("POST", "/api/depot-web/test", {});
-    toast(`${r.url}: home page HTTP ${r.root_status}, /PROD/COMP/ HTTP ${r.comp_status}`);
+  const body = (dry) => ({ server_name: name.value.trim(), ip: ip.value.trim(), web_root: web.value.trim(), mode,
+    username: user.value.trim(), port: port.value ? +port.value : null, zip_path: rs.kind === "folder" ? null : rs.zip,
+    basic_password: pw.value || null, sudo_password: sudo.value || null, cert_pem: cert.value.trim() || null,
+    key_pem: key.value.trim() || null, regenerate_cert: regen.checked, dry_run: !!dry });
+  const preview = h("button", { class: "btn ghost" }, "Show the setup script");
+  preview.addEventListener("click", () => quiet(busy(preview, async () => {
+    const r = await api("POST", "/api/repo/start", { ...body(true), basic_password: pw.value || "preview" });
+    clear(out).append(h("details", { class: "raw", open: true }, h("summary", {}, "Setup script (runs with sudo)"), h("pre", { class: "out" }, r.script)));
   })));
+  const go1 = h("button", { class: "btn big" }, "Install & publish");
+  go1.addEventListener("click", () => quiet(busy(go1, async () => {
+    if (mode === "https-basic" && !pw.value) throw new Error("Choose a password for VCF");
+    const r = await api("POST", "/api/repo/start", body(false));
+    pw.value = sudo.value = "";
+    state.session.settings.repo = { server_name: name.value.trim(), ip: ip.value.trim(), web_root: web.value.trim(), mode, username: user.value.trim(), url: r.url, applied: false };
+    saveUi({ job_repo: r.job_id }); go("publish");
+  }, "Starting…")));
   m.append(
-    dw.url ? alertBox("ok", h("b", { class: "t" }, "✓ Already published"), dw.url) : null,
-    card(h("div", { class: "row" }, field("Depot name (FQDN)", name, "Goes into the HTTPS certificate"), field("IP address", ip)),
+    alertBox("info", h("b", { class: "t" }, "Depot files"), rs.kind === "folder" ? `Serve the folder ${rs.folder} as it is.` : `Unpack ${rs.zip} into the web folder below.`,
+      " ", h("button", { class: "btn link small-text", onclick: () => go("source") }, "change")),
+    card(h("div", { class: "row" }, field("Depot name (FQDN)", name, "VCF will use this name; it goes into the HTTPS certificate"), field("IP address", ip)),
+      h("div", { class: "row" }, field("Web folder", web, "Where the depot is served from"), webPk.button), webPk.box,
       h("h3", {}, "How should VCF log in?"),
       choiceCards("dwmode", [
         { value: "https-basic", title: "HTTPS with user & password", text: "Recommended" },
@@ -820,15 +1022,51 @@ async function viewShare() {
         { value: "http", title: "HTTP, no login", text: "Not encrypted — lab use only" },
       ], mode, (v) => { mode = v; authBox.hidden = v !== "https-basic"; }),
       authBox,
-      needSudoPw ? field("Your sudo password on the VM", sudo, "Needed once to install nginx. Not stored.") : null),
+      needSudoPw ? field("Your sudo password on this server", sudo, "Needed to install Apache and write to the web folder. Not stored.") : null),
     more("Use my own certificate or port",
       h("div", { class: "row" }, h("div", { class: "field small" }, h("label", {}, "Port"), port)),
-      h("div", { class: "row top" }, field("Certificate (PEM)", cert), field("Private key (PEM)", key)),
+      h("div", { class: "row" }, field("Certificate (PEM)", cert), field("Private key (PEM)", key)),
       h("label", { class: "check" }, regen, h("span", {}, "Create a new self-signed certificate"))),
-    out, footer({ back: "progress", secondary: dw.url ? test : null, primary: pub }));
+    out, footer({ back: "source", secondary: preview, primary: go1 }));
+}
+
+// ================================================================== repo: publish
+async function viewPublish() {
+  const m = page("publish", "Publishing the offline depot", "Installing Apache, unpacking the depot and configuring HTTPS. This runs on the server — you can close this page.");
+  const { id, job, others } = await pickJob("job_repo", /^repo$/);
+  if (!id) { m.append(card(h("p", {}, "Not started yet.")), footer({ back: "webserver", primary: nextBtn("Set up the web server →", "webserver") })); return; }
+  const after = h("div");
+  m.append(jobPanel(id, { title: job ? job.title : "Publish", onDone: async (s, _text, result) => {
+    if (s.state !== "succeeded") { clear(after).append(footer({ back: "webserver" })); return; }
+    let r = {};
+    try { r = await api("GET", `/api/repo/result/${id}`); } catch (_) {}
+    state.session.settings.repo = { ...(settings().repo || {}), applied: true }; renderStepper("publish");
+    const dlCert = r.certificate_pem ? h("button", { class: "btn ghost small", onclick: () => {
+      const a = h("a", { href: URL.createObjectURL(new Blob([r.certificate_pem], { type: "application/x-pem-file" })), download: "vcf-offline-depot.crt" }); a.click(); } }, "Download certificate") : null;
+    const rp = settings().repo || {};
+    result.append(h("div", { class: "card ok" }, h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), "Your offline depot is online"),
+      h("dl", { class: "kv" }, h("dt", {}, "Depot URL"), h("dd", {}, r.url || rp.url, " ", h("button", { class: "btn small ghost", onclick: () => copy(r.url || rp.url) }, "Copy")),
+        rp.mode === "https-basic" ? [h("dt", {}, "User name"), h("dd", {}, rp.username), h("dt", {}, "Password"), h("dd", {}, "the one you chose")] : null,
+        r.certificate_sha256 ? [h("dt", {}, "Certificate SHA-256"), h("dd", { class: "mono small-text" }, r.certificate_sha256)] : null,
+        r.check ? [h("dt", {}, "Self-test"), h("dd", {}, r.check.got === r.check.expected ? h("span", { class: "badge ok" }, `✓ HTTP ${r.check.got}`) : h("span", { class: "badge failed" }, `HTTP ${r.check.got} (expected ${r.check.expected})`))] : null),
+      dlCert,
+      h("h3", {}, "Now point VCF at it"),
+      h("ol", { class: "steps" },
+        h("li", {}, h("b", {}, "VCF Installer: "), "Depot Settings and Binary Management → Offline Depot → Configure."),
+        h("li", {}, h("b", {}, "VCF Operations 9.x: "), "Fleet Management → Lifecycle → VCF Management → Depot Configuration → Offline Depot."),
+        h("li", {}, h("b", {}, "SDDC Manager 5.2: "), "Administration → Online Depot → Offline Depot."),
+        h("li", {}, "Using the self-signed certificate? Import it into the VCF appliance's trust store first."))));
+    clear(after).append(footer({ back: "webserver" }));
+  } }), after, historyBox(others, "job_repo"));
 }
 
 // ================================================================== shared widgets
+function jobsTable(jobs, onOpen) {
+  const tb = h("tbody");
+  jobs.forEach(j => tb.append(h("tr", { style: "cursor:pointer", onclick: () => onOpen(j.id) },
+    h("td", {}, h("span", { class: "badge " + j.state }, j.state)), h("td", {}, j.title), h("td", { class: "muted" }, new Date(j.created * 1000).toLocaleString()))));
+  return h("div", { class: "table-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", {}, "State"), h("th", {}, "Job"), h("th", {}, "Started"))), tb));
+}
 function catalogCmd(key) {
   for (const cmds of Object.values(state.meta.catalog)) for (const c of cmds) if (c.key === key) return c;
   return null;
@@ -836,14 +1074,8 @@ function catalogCmd(key) {
 function inputFor(opt, value) {
   const id = "opt-" + opt.name;
   if (opt.kind === "flag") return h("label", { class: "check" }, h("input", { type: "checkbox", id, "data-opt": opt.name, checked: !!value }), "--" + opt.name);
-  if (opt.kind === "enum") {
-    return h("select", { id, "data-opt": opt.name }, h("option", { value: "" }, "— any —"),
-      opt.choices.map(c => h("option", { value: c, selected: value === c ? "selected" : null }, c)));
-  }
-  if (opt.kind === "secret") {
-    return h("input", { id, type: "password", "data-opt": opt.name, autocomplete: "off",
-      placeholder: opt.name.startsWith("depot-download") ? "(uses the saved activation code)" : "kept in memory only" });
-  }
+  if (opt.kind === "enum") return h("select", { id, "data-opt": opt.name }, h("option", { value: "" }, "— any —"), opt.choices.map(c => h("option", { value: c, selected: value === c ? "selected" : null }, c)));
+  if (opt.kind === "secret") return h("input", { id, type: "password", "data-opt": opt.name, autocomplete: "off", placeholder: opt.name.startsWith("depot-download") ? "(uses the saved activation code)" : "kept in memory only" });
   if (opt.kind === "multi") return h("input", { id, "data-opt": opt.name, placeholder: "comma separated", value: value || "" });
   return h("input", { id, "data-opt": opt.name, placeholder: opt.placeholder || "", value: value || "" });
 }
@@ -852,14 +1084,13 @@ function optionForm(options, defaults = {}) {
   for (const o of options) (groups[o.group] = groups[o.group] || []).push(o);
   const wrap = h("div", { class: "optform" });
   for (const [g, opts] of Object.entries(groups)) {
-    const fs = h("fieldset", {}, h("legend", {}, g));
     const grid = h("div", { class: "grid" });
     for (const o of opts) {
       const inp = inputFor(o, defaults[o.name]);
       if (o.kind === "flag") grid.append(h("div", { class: "field" }, inp, h("div", { class: "hint" }, o.help)));
       else grid.append(field(`--${o.name}${o.short ? " / " + o.short : ""}${o.required ? " *" : ""}`, inp, o.help));
     }
-    fs.append(grid); wrap.append(fs);
+    wrap.append(h("fieldset", {}, h("legend", {}, g), grid));
   }
   return wrap;
 }
@@ -872,7 +1103,7 @@ function collect(root) {
   });
   return v;
 }
-function renderTable(table, { selectable = false, idCol = null, onSelect, preselect = [] } = {}) {
+function renderTable(table, { selectable = false, idCol = null, onSelect, preselect = [], rowClass = null, extraCol = null } = {}) {
   if (!table || !table.rows || !table.rows.length) return null;
   const rows = table.rows.slice(); let sortCol = null, asc = true;
   const selected = new Set(preselect);
@@ -881,44 +1112,47 @@ function renderTable(table, { selectable = false, idCol = null, onSelect, presel
   const count = h("span", { class: "muted small-text" });
   const idKey = idCol || table.columns.find(c => /^(bundle\s*)?id$/i.test(c)) || table.columns.find(c => /id/i.test(c));
   const visible = () => { const f = filter.value.toLowerCase(); return rows.filter(r => !f || Object.values(r).join(" ").toLowerCase().includes(f)); };
+  const summary = () => `${visible().length} of ${rows.length}` + (selectable ? ` · ${selected.size} selected` : "");
+  // show ID last: people scan the component name first
+  const cols = idKey ? [...table.columns.filter(c => c !== idKey), idKey] : table.columns;
   function draw() {
     clear(tbody);
     const shown = visible();
     if (sortCol) shown.sort((a, b) => (a[sortCol] || "").localeCompare(b[sortCol] || "", undefined, { numeric: true }) * (asc ? 1 : -1));
     for (const r of shown) {
       const id = idKey ? r[idKey] : null;
-      const tr = h("tr", { class: selected.has(id) ? "sel" : "" });
+      const extra = rowClass ? rowClass(r) : "";
+      const tr = h("tr", { class: [selected.has(id) ? "sel" : "", extra].join(" ") });
       if (selectable) {
         const cb = h("input", { type: "checkbox", checked: selected.has(id), disabled: !id, "aria-label": "select " + (id || "") });
-        cb.addEventListener("change", () => { cb.checked ? selected.add(id) : selected.delete(id); tr.className = cb.checked ? "sel" : ""; count.textContent = summary(); onSelect && onSelect([...selected]); });
+        cb.addEventListener("change", () => { cb.checked ? selected.add(id) : selected.delete(id); tr.classList.toggle("sel", cb.checked); count.textContent = summary(); onSelect && onSelect([...selected]); });
         tr.append(h("td", {}, cb));
       }
-      table.columns.forEach(c => tr.append(h("td", {}, r[c] || "")));
+      if (extraCol) tr.append(h("td", {}, extraCol.cell(r)));
+      cols.forEach(c => tr.append(h("td", { class: c === idKey ? "mono small-text muted" : null }, r[c] || "")));
       tbody.append(tr);
     }
     count.textContent = summary();
   }
-  const summary = () => `${visible().length} of ${rows.length}` + (selectable ? ` · ${selected.size} selected` : "");
   const all = h("input", { type: "checkbox", title: "Select all", "aria-label": "Select all", checked: selectable && preselect.length === rows.length });
   all.addEventListener("change", () => {
     visible().forEach(r => { const id = idKey ? r[idKey] : null; if (!id) return; all.checked ? selected.add(id) : selected.delete(id); });
     draw(); onSelect && onSelect([...selected]);
   });
-  const headRow = h("tr", {}, selectable ? h("th", {}, all) : null,
-    table.columns.map(c => h("th", { onclick: () => { asc = sortCol === c ? !asc : true; sortCol = c; draw(); } }, c + " ⇅")));
+  const headRow = h("tr", {}, selectable ? h("th", {}, all) : null, extraCol ? h("th", {}, extraCol.title) : null,
+    cols.map(c => h("th", { onclick: () => { asc = sortCol === c ? !asc : true; sortCol = c; draw(); } }, c + " ⇅")));
   filter.addEventListener("input", draw);
   draw();
-  return h("div", {}, h("div", { class: "row", style: "align-items:center;margin-bottom:8px" }, filter, count),
+  return h("div", {}, h("div", { class: "row center", style: "margin-bottom:8px" }, filter, count),
     h("div", { class: "table-wrap" }, h("table", { class: "data" }, h("thead", {}, headRow), tbody)));
 }
 function renderResult(res, target) {
   clear(target);
   if (res.job_id) {
-    target.append(alertBox("ok", "Started in the background on the VM. ", h("a", { href: "#progress", onclick: () => saveUi({ last_job: res.job_id }) }, "Follow progress →")),
-      h("div", { class: "cmdline" }, res.display));
+    target.append(alertBox("ok", "Started in the background on the server. ", h("a", { href: "#x/jobs" }, "See the job list →")), h("div", { class: "cmdline" }, res.display));
     return;
   }
-  target.append(h("div", { class: "row", style: "align-items:center" }, h("span", { class: "badge " + (res.rc === 0 ? "ok" : "failed") }, res.rc === 0 ? "OK" : `exit ${res.rc}`),
+  target.append(h("div", { class: "row center" }, h("span", { class: "badge " + (res.rc === 0 ? "ok" : "failed") }, res.rc === 0 ? "OK" : `exit ${res.rc}`),
     res.seconds !== undefined ? h("span", { class: "muted small-text" }, `${res.seconds}s`) : null));
   if (res.rc && res.hint) target.append(hintBox(res.hint, null));
   if (res.display) target.append(h("div", { class: "cmdline" }, res.display));
@@ -926,28 +1160,27 @@ function renderResult(res, target) {
   if (t) target.append(h("h3", {}, "Result"), t);
   target.append(h("details", { class: "raw", open: !t }, h("summary", {}, "Tool output"), h("pre", { class: "out" }, res.output || "(no output)")));
 }
-
-// folder picker (browse + new folder), bound to a text input
-function folderPicker(input, { dirsOnly = false, onChange = null } = {}) {
+// folder picker (browse + new folder), bound to a text input. fileMatch: files that may be picked (others hidden)
+function folderPicker(input, { dirsOnly = false, onChange = null, fileMatch = null, fileOnly = false } = {}) {
   const box = h("div", { class: "picker", hidden: true });
   let cwd = null;
   const join = (a, b) => (a.replace(/\/$/, "") + "/" + b).replace(/^\/\//, "/");
   const set = (v) => { input.value = v; if (onChange) onChange(v); };
   async function open(path) {
     let p = path || input.value.trim() || "~", r = null;
-    if (!path && /\.(tar\.gz|tgz)$/.test(p)) p = p.replace(/\/[^/]+$/, "") || "/";
-    for (let i = 0; i < 12 && !r; i++) {  // typed path may not exist yet: walk up to the nearest existing parent
+    if (!path && /\.[A-Za-z0-9]+$/.test(p) && !p.endsWith("/")) p = p.replace(/\/[^/]+$/, "") || "/";
+    for (let i = 0; i < 12 && !r; i++) {
       try { r = await api("GET", "/api/tool/browse?path=" + encodeURIComponent(p)); }
       catch (e) { if (path || p === "/" || p === "~" || !p.startsWith("/")) throw e; p = p.replace(/\/[^/]+\/?$/, "") || "/"; }
     }
-    cwd = r.path; set(r.path); box.hidden = false; render(r.entries);
+    cwd = r.path; if (!fileOnly) set(r.path); box.hidden = false; render(r.entries);
   }
   function render(entries) {
     const list = h("div", { class: "browse" });
     list.append(h("div", { onclick: () => open(cwd.replace(/\/[^/]+\/?$/, "") || "/").catch(e => toast(e.message, true)) }, "⬆ .."));
-    entries.filter(e => !dirsOnly || e.endsWith("/")).forEach(e => {
-      const arch = /\.(tar\.gz|tgz)$/.test(e);
-      const row = h("div", { class: arch ? "archive" : null }, (e.endsWith("/") ? "📁 " : arch ? "📦 " : "📄 ") + e);
+    entries.filter(e => e.endsWith("/") || (!dirsOnly && (!fileMatch || fileMatch.test(e)))).forEach(e => {
+      const pick = fileMatch && fileMatch.test(e);
+      const row = h("div", { class: pick ? "archive" : null }, (e.endsWith("/") ? "📁 " : pick ? "📦 " : "📄 ") + e);
       row.addEventListener("click", () => {
         if (e.endsWith("/")) return open(join(cwd, e.slice(0, -1))).catch(x => toast(x.message, true));
         list.querySelectorAll(".selected").forEach(x => x.classList.remove("selected"));
@@ -967,8 +1200,9 @@ function folderPicker(input, { dirsOnly = false, onChange = null } = {}) {
     name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") doCreate(); if (ev.key === "Escape") form.hidden = true; });
     form.append(name, create, cancel);
     const newBtn = h("button", { class: "btn ghost small", onclick: () => { form.hidden = false; name.value = ""; name.focus(); } }, "+ New folder");
+    const useBtn = dirsOnly ? null : h("button", { class: "btn ghost small", onclick: () => set(cwd) }, "Use this folder");
     const closeBtn = h("button", { class: "btn ghost small", onclick: () => { box.hidden = true; } }, "Close");
-    clear(box).append(h("div", { class: "picker-bar" }, h("code", {}, cwd), newBtn, closeBtn), form, list);
+    clear(box).append(h("div", { class: "picker-bar" }, h("code", {}, cwd), fileOnly ? null : useBtn, newBtn, closeBtn), form, list);
   }
   const button = h("button", { class: "btn ghost", onclick: () => open().catch(e => toast(e.message, true)) }, "Browse…");
   return { button, box, open };
@@ -982,14 +1216,20 @@ function expertPage(title, lead) {
   return m;
 }
 async function viewJobsHistory() {
-  const m = expertPage("Download history", "Every download job on this VM. Click one to follow it.");
+  const m = expertPage("Job history", "Every download, export and repository job on this server.");
+  const box = h("div"); m.append(box);
   try {
     const r = await api("GET", "/api/jobs");
-    m.append(r.jobs.length ? jobsTable(r.jobs, (jid) => { saveUi({ last_job: jid }); go("progress"); }) : card(h("p", { class: "muted" }, "No downloads yet.")));
-  } catch (e) { m.append(alertBox("err", e.message)); }
+    box.append(r.jobs.length ? jobsTable(r.jobs, (jid) => {
+      const j = r.jobs.find(x => x.id === jid) || {};
+      if (j.key === "export") { setMode("export"); saveUi({ job_export: jid }); go("exportrun"); }
+      else if (j.key === "repo") { setMode("repo"); saveUi({ job_repo: jid }); go("publish"); }
+      else { setMode("download"); saveUi({ job_download: jid }); go("progress"); }
+    }) : card(h("p", { class: "muted" }, "No jobs yet.")));
+  } catch (e) { box.append(alertBox("err", e.message)); }
 }
 async function viewCommands() {
-  if (!S().tool) return go("tool");
+  if (!S().tool) { setMode("download"); return go("tool"); }
   const m = expertPage("All tool commands", "Every vcf-download-tool command and option as a form. The activation code, download folder and proxy are filled in automatically.");
   const list = h("div", { class: "cmd-list" }); const pane = h("div", { class: "grow" });
   for (const [grp, cmds] of Object.entries(state.meta.catalog)) {
@@ -1009,8 +1249,8 @@ async function viewCommands() {
     form, h("label", { class: "check" }, bg, h("span", {}, "Run in the background (for long downloads)")), h("div", { class: "row" }, runBtn)), out);
 }
 async function viewHelp() {
-  if (!S().tool) return go("tool");
-  const m = expertPage("Live --help forms", "Forms built from the --help of the tool installed on your VM — includes options newer than this wizard.");
+  if (!S().tool) { setMode("download"); return go("tool"); }
+  const m = expertPage("Live --help forms", "Forms built from the --help of the tool installed on your server — includes options newer than this wizard.");
   const path = state.advPath || [];
   const crumbs = h("div", { class: "row" }, h("button", { class: "btn ghost small", onclick: () => { state.advPath = []; viewHelp(); } }, "vcf-download-tool"),
     path.map((p, i) => h("button", { class: "btn ghost small", onclick: () => { state.advPath = path.slice(0, i + 1); viewHelp(); } }, p)));
@@ -1052,8 +1292,8 @@ async function viewHelp() {
   box.append(h("details", { class: "raw" }, h("summary", {}, "Raw --help"), h("pre", { class: "out" }, help.raw)));
 }
 async function viewLogs() {
-  if (!S().tool) return go("tool");
-  const m = expertPage("Tool log files", "Logs written by vcf-download-tool on the VM (last part of each file).");
+  if (!S().tool) { setMode("download"); return go("tool"); }
+  const m = expertPage("Tool log files", "Logs written by vcf-download-tool on the server (last part of each file).");
   const sel = h("select", { "aria-label": "Log file" }); const pre = h("pre", { class: "out tall" });
   async function load(name) {
     const r = await api("GET", "/api/tool/logs?name=" + encodeURIComponent(name || sel.value || "vdt.log"));
@@ -1065,7 +1305,8 @@ async function viewLogs() {
   load().catch(e => toast(e.message, true));
 }
 
-const VIEWS = { connect: viewConnect, tool: viewTool, access: viewAccess, folder: viewFolder, choose: viewChoose, progress: viewProgress, share: viewShare };
+const VIEWS = { start: viewStart, server: viewServer, tool: viewTool, access: viewAccess, folder: viewFolder, choose: viewChoose,
+  progress: viewProgress, export: viewExport, exportrun: viewExportRun, source: viewSource, webserver: viewWebServer, publish: viewPublish };
 const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, logs: viewLogs };
 
 // ================================================================== boot
@@ -1073,13 +1314,16 @@ const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, 
   $("#year").textContent = new Date().getFullYear();
   $("#logout").addEventListener("click", async () => {
     await api("DELETE", "/api/session").catch(() => {});
-    state.session = null; state.env = null; state.releases = null; state.ui = {}; renderChrome(); go("connect");
+    state.session = null; state.env = null; state.releases = null; state.ui = {}; renderChrome(); go("server");
   });
   document.addEventListener("click", (e) => { const d = $("#expert"); if (d.open && !d.contains(e.target)) d.open = false; });
   state.meta = await api("GET", "/api/meta");
   $("#ver").textContent = "v" + state.meta.version;
-  try { state.session = await api("GET", "/api/session", undefined, { quiet401: true }); state.ui = state.session.ui || {}; }
-  catch (_) { state.session = null; }
+  try {
+    state.session = await api("GET", "/api/session", undefined, { quiet401: true });
+    state.ui = state.session.ui || {};
+    if (state.ui.mode && !state.mode) state.mode = state.ui.mode;
+  } catch (_) { state.session = null; }
   if (state.session) { try { state.env = await api("GET", "/api/env"); } catch (_) {} }
   renderChrome();
   route();
