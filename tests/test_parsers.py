@@ -1,3 +1,4 @@
+import pytest
 from app.vcfdt.parsers import (
     parse_depot_id, parse_help, parse_table, parse_version, strip_ansi,
 )
@@ -123,3 +124,30 @@ def test_parse_depot_id_variants():
 
 def test_strip_ansi():
     assert strip_ansi("\x1b[32mOK\x1b[0m") == "OK"
+
+
+# ------------------------------------------------------------ plain-language hints for tool errors
+from app.vcfdt.parsers import explain  # noqa: E402
+
+REAL_CEIP_CRASH = """*********Welcome to VCF Download Tool***********
+Version: 9.1.2.0.25936684
+Do you want to enable CEIP(Y/N)?
+NoSuchElementException: No line found while processing argument at or before arg[3]"""
+
+
+@pytest.mark.parametrize("out,needle", [
+    (REAL_CEIP_CRASH, "ceip"),
+    ("ERROR: Fail to parse Depot access activation code in file /x.txt", "activation code"),
+    ("ERROR: Authentication failed: invalid activation code", "activation code"),
+    ("java.net.UnknownHostException: dl.broadcom.com", "internet"),
+    ("Connection timed out: connect", "internet"),
+    ("No space left on device", "disk"),
+    ("java.nio.file.AccessDeniedException: /var/www/vcf-depot/PROD", "permission"),
+])
+def test_explain_known_errors(out, needle):
+    h = explain(out)
+    assert h and needle in (h["title"] + " " + h["fix"]).lower()
+
+
+def test_explain_unknown_returns_none():
+    assert explain("Download completed successfully.") is None

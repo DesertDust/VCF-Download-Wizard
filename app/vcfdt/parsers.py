@@ -163,3 +163,41 @@ def _slice_rows(header_line: str, starts: list[int], body: list[str]) -> dict:
             continue
         rows.append(dict(zip(cols, cut(l))))
     return {"columns": cols, "rows": rows}
+
+
+# ------------------------------------------------------------------ plain-language error hints
+_HINTS = [
+    (r"CEIP\(Y/N\)|NoSuchElementException: No line found",
+     "The tool stopped to ask about CEIP",
+     "The VCF Download Tool asks once whether to join Broadcom's Customer Experience Improvement Program (CEIP). "
+     "Choose Enable or Disable in step 2 (Download tool) and try again."),
+    (r"(?i)fail to parse depot access activation code|invalid activation code|activation code.*(invalid|expired)",
+     "Broadcom did not accept the activation code",
+     "Copy the activation code again from vcf.broadcom.com (Software Depot Registrations) and paste it in step 3. "
+     "Make sure it belongs to the Software Depot ID shown in step 3."),
+    (r"(?i)authentication failed|unauthori[sz]ed|401|invalid (download )?token",
+     "Broadcom rejected the login (activation code / token)",
+     "Enter a valid activation code in step 3 (Broadcom access)."),
+    (r"(?i)unknownhost|name or service not known|temporary failure in name resolution|connection timed out|"
+     r"connect timed out|network is unreachable|no route to host|connection refused",
+     "The VM cannot reach Broadcom on the internet",
+     "Check DNS and outbound HTTPS (443) from the VM, or set a proxy in step 4 (Download folder)."),
+    (r"(?i)no space left on device|not enough (disk )?space",
+     "The disk is full",
+     "Free up space or choose a download folder on a bigger disk in step 4. VCF downloads need hundreds of GB."),
+    (r"(?i)accessdeniedexception|permission denied|operation not permitted",
+     "Permission denied on the VM",
+     "The SSH user cannot write there. Pick another folder, or let the wizard create it with sudo in step 4."),
+    (r"(?i)pkix path building failed|unable to find valid certification path",
+     "A proxy or firewall is intercepting HTTPS",
+     "Import your proxy's CA certificate in step 4 (Proxy settings) so the tool trusts it."),
+]
+
+
+def explain(output: str) -> dict | None:
+    """Translate known vcf-download-tool failures into {title, fix} a non-expert can act on."""
+    text = strip_ansi(output or "")
+    for pattern, title, fix in _HINTS:
+        if re.search(pattern, text):
+            return {"title": title, "fix": fix}
+    return None

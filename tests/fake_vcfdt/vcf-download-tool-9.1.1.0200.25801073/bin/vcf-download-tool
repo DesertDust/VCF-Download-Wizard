@@ -51,6 +51,14 @@ TABLE = """+---------------+---------+--------------+----------+---------+------
 | NSX_T_MANAGER | 9.1.0.0 | 05/27/2026   | 11.2 GiB | INSTALL | 7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb |
 +---------------+---------+--------------+----------+---------+--------------------------------------+
 """
+RELEASES = """+---------+--------------+--------------------------+
+| Version | Release Date | Name                     |
++---------+--------------+--------------------------+
+| 9.1.1.0 | 09/30/2026   | VMware Cloud Foundation  |
+| 9.1.0.0 | 05/27/2026   | VMware Cloud Foundation  |
+| 9.0.1.0 | 01/20/2026   | VMware Cloud Foundation  |
++---------+--------------+--------------------------+
+"""
 
 
 def opt(args, name):
@@ -78,6 +86,26 @@ def need_auth(args):
     sys.exit(2)
 
 
+def ceip_gate(argv):
+    """Real tool: first run asks 'Do you want to enable CEIP(Y/N)?' unless --ceip is given or the choice is saved."""
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    flag = os.path.join(root, "conf", "telemetry", "telemetry.flag")
+    value = opt(argv, "--ceip")
+    if value:
+        os.makedirs(os.path.dirname(flag), exist_ok=True)
+        with open(flag, "w") as f:
+            f.write(f"#saved\nobtu.telemetry.config={value}\n")
+        return
+    saved = open(flag).read() if os.path.isfile(flag) else ""
+    if "=ENABLE" in saved or "=DISABLE" in saved:
+        return
+    print("Do you want to enable CEIP(Y/N)?", flush=True)
+    if not sys.stdin.readline():
+        print(f"NoSuchElementException: No line found while processing argument at or before arg[1] in {argv}: "
+              "java.util.NoSuchElementException: No line found")
+        sys.exit(1)
+
+
 def main(argv):
     print(BANNER, end="")
     if not argv or argv[0] in ("-h", "--help"):
@@ -94,6 +122,7 @@ def main(argv):
     if "-h" in argv or "--help" in argv:
         print(LIST_HELP)
         return 0
+    ceip_gate(argv)
     cmd = " ".join(a for a in argv[:2])
     if cmd == "configuration generate" and "--software-depot-id" in argv:
         print("Software Depot ID: 4f0c2a9e-7d3b-4b8f-9a61-2c5e8d1f0b77")
@@ -102,6 +131,10 @@ def main(argv):
     if cmd == "binaries list":
         need_auth(argv)
         print(TABLE)
+        return 0
+    if cmd == "releases list":
+        need_auth(argv)
+        print(RELEASES)
         return 0
     if cmd == "binaries download":
         need_auth(argv)

@@ -61,6 +61,28 @@ class ToolService:
         self.workdir = workdir or f"{remote.home.rstrip('/')}/.vcf-wizzard"
         self.info: ToolInfo | None = None
         self._help_cache: dict[str, dict] = {}
+        # CEIP: the real tool asks "Do you want to enable CEIP(Y/N)?" on first use and crashes with
+        # NoSuchElementException when stdin is closed. We make sure a decision is persisted before every run.
+        self.ceip_choice: str | None = None
+        self._ceip_ok_for: str | None = None
+
+    def ensure_ceip(self) -> None:
+        """Persist a CEIP decision in <root>/conf/telemetry/telemetry.flag if the tool has none yet.
+
+        Uses the user's saved choice, else DISABLE (privacy-preserving). An existing ENABLE/DISABLE is kept.
+        Works for every command, including those without a --ceip option (e.g. `configuration generate`).
+        """
+        info = self._require()
+        if self._ceip_ok_for == info.root:
+            return
+        value = self.ceip_choice if self.ceip_choice in ("ENABLE", "DISABLE") else "DISABLE"
+        flag = f"{info.root}/conf/telemetry/telemetry.flag"
+        r = self._sh(f"grep -qE '=(ENABLE|DISABLE)' {q(flag)} 2>/dev/null || "
+                     f"{{ mkdir -p {q(info.root + '/conf/telemetry')} && "
+                     f"printf 'obtu.telemetry.config=%s\\n' {q(value)} > {q(flag)}; }}", timeout=20)
+        if r.rc != 0:
+            raise ToolError(f"Could not record the CEIP choice in {flag}: {r.output}")
+        self._ceip_ok_for = info.root
 
     # ------------------------------------------------------------ helpers
     def _sh(self, cmd: str, timeout: float = 120, stdin: bytes | None = None):
@@ -164,6 +186,7 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
     # ------------------------------------------------------------ sync runs
     def run(self, built: BuiltCommand, timeout: float = 600) -> dict:
         info = self._require()
+        self.ensure_ceip()
         run_dir = f"{self.workdir}/tmp/{uuid.uuid4().hex}"
         try:
             final = self._write_secrets(built, f"{run_dir}/secrets")
@@ -220,6 +243,8 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
         r = self._sh(f"mkdir -p {q(d)} && printf 'obtu.telemetry.config=%s\\n' {q(value)} > {q(d + '/telemetry.flag')}")
         if r.rc != 0:
             raise ToolError(r.output)
+        self.ceip_choice = value
+        self._ceip_ok_for = info.root
 
     # ------------------------------------------------------------ background jobs
     def _job_dir(self, jid: str) -> str:
@@ -229,6 +254,7 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
 
     def start_job(self, built: BuiltCommand, title: str, key: str = "") -> str:
         info = self._require()
+        self.ensure_ceip()
         jid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex[:8]
         jdir = self._job_dir(jid)
         self._mkprivate(jdir)

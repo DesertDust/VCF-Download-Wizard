@@ -13,13 +13,19 @@ H = {"X-Wizzard": "1"}
 
 @pytest.fixture()
 def client(tmp_path):
+    with make_client(tmp_path) as c:
+        yield c
+
+
+def make_client(tmp_path):
+    """Fresh app instance; reusing tmp_path keeps the same server-side data dir (= a pod restart)."""
     def factory(**kw):
         assert kw["password"] == "pw"  # credentials reach the factory once...
         return LocalRemote(home=str(tmp_path / "home"))
     app = create_app(remote_factory=factory, scan=lambda host, port: {"type": "ssh-ed25519",
-                                                                       "fingerprint": "SHA256:abc"})
-    with TestClient(app) as c:
-        yield c
+                                                                       "fingerprint": "SHA256:abc"},
+                     data_dir=str(tmp_path / "data"))
+    return TestClient(app)
 
 
 def login(c):
@@ -110,7 +116,7 @@ def test_full_flow(client, tmp_path):
     r = client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
     assert r.status_code == 200
     s = client.get("/api/session").json()
-    assert s["credential"] == {"set": True, "kind": "activation"}
+    assert s["credential"] == {"set": True, "kind": "activation", "remembered": True}
     assert "GOOD-CODE" not in str(s)
 
     r = client.post("/api/run", json={"command": "binaries list", "values": {"sku": "VCF"}}, headers=H)
@@ -188,3 +194,83 @@ def test_depot_web_preview(client):
                                                      "username": "vcf"}, headers=H)
     assert r.status_code == 200, r.text
     assert "auth_basic_user_file" in r.json()["nginx_conf"]
+
+
+# ---------------------------------------------------------------- server-side memory (profiles)
+def test_last_connection_is_remembered_without_secrets(client):
+    assert client.get("/api/profiles/last").json() == {"profile": None}
+    login(client)
+    p = client.get("/api/profiles/last").json()["profile"]
+    assert (p["host"], p["port"], p["username"], p["fingerprint"]) == ("10.0.0.5", 22, "ubuntu", "SHA256:abc")
+    assert "pw" not in client.get("/api/profiles/last").text
+
+
+def test_everything_survives_a_restart_except_the_vm_password(tmp_path):
+    with make_client(tmp_path) as c:
+        login(c)
+        assert c.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H).status_code == 200
+        c.put("/api/settings", json={"depot_store": str(tmp_path / "depot"), "ceip": "DISABLE"}, headers=H)
+        c.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE", "remember": True},
+               headers=H)
+        c.put("/api/ui-state", json={"downloads": {"sku": "VCF", "vcf-version": "9.1.0"}}, headers=H)
+    assert "GOOD-CODE" not in (tmp_path / "data" / "profiles.json").read_text()
+    with make_client(tmp_path) as c2:                     # pod restart: new process, same data volume
+        assert c2.get("/api/session").status_code == 401  # must still log in (password not stored)
+        s = login(c2).json()
+        assert s["tool"]["version"] == "9.1.1.0200.25801073"          # tool folder restored
+        assert s["settings"]["depot_store"] == str(tmp_path / "depot")
+        assert s["credential"] == {"set": True, "kind": "activation", "remembered": True}
+        assert s["ui"]["downloads"]["vcf-version"] == "9.1.0"
+        r = c2.post("/api/run", json={"command": "binaries list", "values": {"sku": "VCF"}}, headers=H)
+        assert r.json()["rc"] == 0, r.json()["output"]               # saved code is used
+
+
+def test_credential_not_remembered_when_opted_out_and_forget_clears_it(tmp_path):
+    with make_client(tmp_path) as c:
+        login(c)
+        c.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE", "remember": False},
+               headers=H)
+    with make_client(tmp_path) as c:
+        assert login(c).json()["credential"]["set"] is False
+        c.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+        c.delete("/api/auth/credentials", headers=H)
+    with make_client(tmp_path) as c:
+        assert login(c).json()["credential"]["set"] is False
+
+
+def test_saved_code_is_bound_to_the_vm_user(tmp_path):
+    with make_client(tmp_path) as c:
+        login(c)
+        c.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    with make_client(tmp_path) as c:
+        r = c.post("/api/session", json={"host": "10.0.0.5", "port": 22, "username": "someoneelse", "password": "pw",
+                                         "fingerprint": "SHA256:abc"}, headers=H)
+        assert r.json()["credential"]["set"] is False
+
+
+def test_forget_profile(client):
+    login(client)
+    assert client.delete("/api/profiles/ubuntu@10.0.0.5:22", headers=H).status_code == 200
+    assert client.get("/api/profiles/last").json() == {"profile": None}
+
+
+def test_ceip_choice_is_applied_after_restart(tmp_path):
+    with make_client(tmp_path) as c:
+        login(c)
+        c.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+        c.put("/api/settings", json={"ceip": "ENABLE"}, headers=H)
+    flag = FAKE_ROOT / "conf" / "telemetry" / "telemetry.flag"
+    assert not flag.exists()
+    with make_client(tmp_path) as c:
+        login(c)
+        c.post("/api/auth/depot-id", headers=H)
+    assert "=ENABLE" in flag.read_text()
+
+
+def test_friendly_hint_for_bad_activation_code(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "WRONG"}, headers=H)
+    r = client.post("/api/auth/verify", headers=H).json()
+    assert r["ok"] is False
+    assert "activation code" in r["hint"]["title"].lower()

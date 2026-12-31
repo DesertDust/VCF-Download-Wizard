@@ -21,12 +21,13 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
+from .profiles import SETTINGS_KEYS, ProfileStore
 from .remote import RemoteError, SSHRemote, scan_host_key
 from .sessions import Session, SessionStore
 from .tool import ToolError, ToolService
 from .vcfdt.builder import BuildError, build_command, build_raw
 from .vcfdt.catalog import CATALOG, catalog_dict
-from .vcfdt.parsers import strip_ansi
+from .vcfdt.parsers import explain, strip_ansi
 
 APP_NAME = "VCF Download Wizzard"
 COOKIE = "vcfw_sid"
@@ -35,8 +36,6 @@ log = logging.getLogger("vcfw")
 audit = logging.getLogger("vcfw.audit")
 q = shlex.quote
 
-SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "proxy_https", "ceip",
-                 "depot_web"}
 _ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FILENAME = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 # new folder names: letters, digits, space . _ - + @ ; no slash, no leading '-' (option injection), not . / ..
@@ -72,6 +71,7 @@ class ExtractIn(BaseModel):
 class CredIn(BaseModel):
     kind: str = Field(pattern="^(activation|token)$")
     value: str
+    remember: bool = True
 
 
 class RunIn(BaseModel):
@@ -119,10 +119,12 @@ def _default_factory(**kw):
 
 
 def create_app(remote_factory: Callable | None = None, scan: Callable | None = None,
-               idle_timeout: float | None = None) -> FastAPI:
+               idle_timeout: float | None = None, data_dir: str | None = None) -> FastAPI:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     store = SessionStore(idle_timeout=idle_timeout or float(os.environ.get("SESSION_IDLE_SECONDS", "1800")))
+    profiles = ProfileStore(data_dir or os.environ.get("DATA_DIR")
+                            or os.path.join(os.path.expanduser("~"), ".vcf-wizzard-data"))
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -177,25 +179,33 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         return s
 
     def save_settings(s: Session) -> None:
-        try:
-            s.tool._mkprivate(s.tool.workdir)
-            s.remote.write_file(f"{s.tool.workdir}/settings.json", json.dumps(s.settings, indent=2), 0o600)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("could not persist settings: %s", exc)
+        """Settings live on the server (profile store), keyed by VM + user."""
+        if s.profile_id:
+            profiles.update_settings(s.profile_id, {k: s.settings.get(k) for k in SETTINGS_KEYS})
 
     def load_settings(s: Session) -> None:
+        p = profiles.get(s.profile_id) if s.profile_id else None
+        s.settings = dict((p or {}).get("settings") or {})
+        if s.settings:
+            return
+        # one-time migration from the old per-VM ~/.vcf-wizzard/settings.json
         raw = s.remote.read_bytes(f"{s.tool.workdir}/settings.json")
         try:
             data = json.loads(raw or b"{}")
             s.settings = {k: v for k, v in data.items() if k in SETTINGS_KEYS}
         except json.JSONDecodeError:
             s.settings = {}
+        if s.settings:
+            save_settings(s)
 
     def session_view(s: Session) -> dict:
+        p = profiles.get(s.profile_id) if s.profile_id else None
         return {
-            "host": s.host, "username": s.username, "connected_at": s.created,
+            "host": s.host, "username": s.username, "connected_at": s.created, "profile_id": s.profile_id,
             "tool": s.tool.info_dict(), "settings": s.settings, "depot_id": s.depot_id,
-            "credential": {"set": bool(s.depot_credential), "kind": s.depot_credential_kind},
+            "credential": {"set": bool(s.depot_credential), "kind": s.depot_credential_kind,
+                           "remembered": s.credential_remembered},
+            "ui": (p or {}).get("ui", {}),
             "sudo_password_in_memory": bool(s.sudo_password),
             "proxy_password_in_memory": bool(s.proxy_password),
         }
@@ -241,7 +251,10 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         if bg:
             jid = s.tool.start_job(built, title=title or cmd.key, key=cmd.key)
             return {"job_id": jid, "display": built.display}
-        return s.tool.run(built)
+        res = s.tool.run(built)
+        if res.get("rc"):
+            res["hint"] = explain(res.get("output", ""))
+        return res
 
     def run_sudo_script(s: Session, script: str, files: dict[str, str], sudo_password: str | None,
                         run_dir: str, timeout: float = 1800) -> dict:
@@ -300,7 +313,13 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
             s.sudo_password = body.password
         audit.info("login host=%s user=%s", s.host, s.username)
         try:
+            s.profile_id = profiles.remember_connection(body.host, body.port, body.username, body.fingerprint)
             load_settings(s)
+            tool.ceip_choice = s.settings.get("ceip")
+            saved = profiles.get_secret(s.profile_id)   # only released after a successful SSH login as this user
+            if saved:
+                s.depot_credential_kind, s.depot_credential = saved
+                s.credential_remembered = True
             tool.purge_stale_secrets()
             if s.settings.get("tool_folder"):
                 try:
@@ -347,9 +366,36 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
                 raise HTTPException(400, f"unknown setting {k}")
             if k == "depot_store" and v and not str(v).startswith("/"):
                 raise HTTPException(400, "depot store must be an absolute path")
+            if k == "ceip" and v not in (None, "", "ENABLE", "DISABLE"):
+                raise HTTPException(400, "ceip must be ENABLE or DISABLE")
             s.settings[k] = v
+        s.tool.ceip_choice = s.settings.get("ceip")
         save_settings(s)
         return {**s.settings, "proxy_password_in_memory": bool(s.proxy_password)}
+
+    # ---------------------------------------------------------- server-side memory
+    @app.get("/api/profiles/last")
+    def last_profile():
+        """Pre-fills the connect form (VM, port, user, trusted host key). Never returns secrets."""
+        return {"profile": profiles.last()}
+
+    @app.get("/api/profiles")
+    def list_profiles():
+        return {"profiles": profiles.list_public(), "persistent": profiles.persistent}
+
+    @app.delete("/api/profiles/{pid}")
+    def forget_profile(pid: str):
+        profiles.delete(pid)
+        audit.info("profile-forgotten id=%s", pid)
+        return {"ok": True}
+
+    @app.put("/api/ui-state")
+    def put_ui_state(request: Request, body: dict = Body(...)):
+        s = sess(request)
+        try:
+            return profiles.set_ui(s.profile_id, body)
+        except ValueError as exc:
+            raise HTTPException(413, str(exc)) from exc
 
     @app.get("/api/env")
     def env(request: Request):
@@ -464,13 +510,22 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         if not v or "\n" in v or len(v) > 4096:
             raise HTTPException(400, "Enter the activation code / token as a single line")
         s.depot_credential, s.depot_credential_kind = v, body.kind
-        audit.info("credential-set host=%s kind=%s", s.host, body.kind)
-        return {"set": True, "kind": body.kind}
+        if body.remember and s.profile_id:
+            profiles.set_secret(s.profile_id, body.kind, v)
+            s.credential_remembered = True
+        else:
+            profiles.clear_secret(s.profile_id) if s.profile_id else None
+            s.credential_remembered = False
+        audit.info("credential-set host=%s kind=%s remembered=%s", s.host, body.kind, s.credential_remembered)
+        return {"set": True, "kind": body.kind, "remembered": s.credential_remembered}
 
     @app.delete("/api/auth/credentials")
     def clear_cred(request: Request):
         s = sess(request)
         s.depot_credential = s.depot_credential_kind = None
+        s.credential_remembered = False
+        if s.profile_id:
+            profiles.clear_secret(s.profile_id)
         return {"set": False}
 
     @app.post("/api/auth/verify")
@@ -478,9 +533,9 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         s = sess(request)
         cmd = CATALOG["releases list"]
         res = run_or_start(s, cmd, {}, False, None)
-        ok = res["rc"] == 0 and not re.search(r"(?i)(authentication failed|unauthori[sz]ed|invalid (activation|token))",
-                                              res["output"])
-        return {"ok": ok, **res}
+        ok = res["rc"] == 0 and not re.search(
+            r"(?i)(authentication failed|unauthori[sz]ed|invalid (activation|token)|fail to parse)", res["output"])
+        return {"ok": ok, **res, "hint": None if ok else (explain(res["output"]) or res.get("hint"))}
 
     # ---------------------------------------------------------- run commands
     @app.get("/api/catalog")

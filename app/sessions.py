@@ -33,6 +33,8 @@ class Session:
     # non-secret preferences
     settings: dict = field(default_factory=dict)
     depot_id: str | None = None
+    profile_id: str | None = None           # server-side profile (VM + user)
+    credential_remembered: bool = False
 
     def wipe(self) -> None:
         self.depot_credential = None

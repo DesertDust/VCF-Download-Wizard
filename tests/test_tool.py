@@ -99,6 +99,51 @@ def test_help_is_parsed_live(svc):
     assert "binaries" in root["commands"]
 
 
+def _flag(svc):
+    p = Path(svc.info.root) / "conf" / "telemetry" / "telemetry.flag"
+    return p.read_text() if p.exists() else ""
+
+
+def test_fake_tool_reproduces_the_ceip_prompt_crash(fake_root, tmp_path):
+    import subprocess
+    r = subprocess.run([str(fake_root / "bin" / "vcf-download-tool"), "releases", "list"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert r.returncode == 1 and "NoSuchElementException" in r.stdout
+
+
+def test_runs_never_hang_on_first_run_ceip_prompt(svc):
+    """User reported: 'Do you want to enable CEIP(Y/N)?' + NoSuchElementException when CEIP was never chosen."""
+    built = build_command(get_command("binaries list"), {
+        "sku": "VCF", "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED")
+    res = svc.run(built)
+    assert res["rc"] == 0, res["output"]
+    assert "CEIP(Y/N)" not in res["output"]
+    assert "obtu.telemetry.config=DISABLE" in _flag(svc)   # privacy-preserving default when never chosen
+
+
+def test_depot_id_generation_never_hangs_on_ceip(svc):
+    assert svc.generate_depot_id()["depot_id"]
+
+
+def test_background_jobs_never_hang_on_ceip(svc, tmp_path):
+    built = build_command(get_command("binaries download"), {
+        "sku": "VCF", "depot-store": str(tmp_path / "d"), "depot-download-activation-code-file": "GOOD-CODE"},
+        secret_dir="IGNORED")
+    assert wait_job(svc, svc.start_job(built, title="t"))["state"] == "succeeded"
+
+
+def test_saved_ceip_choice_is_respected(svc):
+    svc.ceip_choice = "ENABLE"
+    assert svc.generate_depot_id()["depot_id"]
+    assert "obtu.telemetry.config=ENABLE" in _flag(svc)
+
+
+def test_existing_ceip_decision_is_not_overwritten(svc):
+    svc.set_ceip("ENABLE")
+    svc.generate_depot_id()
+    assert "=ENABLE" in _flag(svc)
+
+
 def wait_job(svc, jid, timeout=15):
     end = time.time() + timeout
     while time.time() < end:
