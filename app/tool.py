@@ -8,7 +8,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 
-from .vcfdt.builder import TOOL, BuiltCommand
+from .vcfdt.builder import BuiltCommand
 from .vcfdt.parsers import parse_depot_id, parse_help, parse_table, parse_version, strip_ansi
 
 _JOB_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")

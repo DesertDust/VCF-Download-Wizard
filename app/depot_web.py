@@ -98,7 +98,7 @@ def render_nginx_conf(c: DepotWebConfig) -> str:
         "    error_log /var/log/nginx/vcf-depot.error.log;",
     ]
     if auth:
-        basic = [f'        auth_basic "VCF Offline Depot";', f"        auth_basic_user_file {CONF_DIR}/htpasswd;"]
+        basic = ['        auth_basic "VCF Offline Depot";', f"        auth_basic_user_file {CONF_DIR}/htpasswd;"]
         lines += ["    location /PROD/COMP/ {", *basic, "    }",
                   "    location = /PROD/COMP/Compatibility/VxrailCompatibilityData.json {",
                   "        auth_basic $vcf_depot_vxrail_auth;", f"        auth_basic_user_file {CONF_DIR}/htpasswd;",

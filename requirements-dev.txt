@@ -1,4 +1,6 @@
 -r requirements.txt
 pytest
+pytest-xdist
 httpx
 httpx2
+ruff
