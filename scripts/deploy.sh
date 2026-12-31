@@ -44,6 +44,19 @@ if $K get crd tlsstores.traefik.io >/dev/null 2>&1; then
   $K -n ingress create secret tls vcf-download-wizzard-tls --cert=deploy/tls/tls.crt --key=deploy/tls/tls.key \
      --dry-run=client -o yaml | $K apply -f -
   printf 'apiVersion: traefik.io/v1alpha1\nkind: TLSStore\nmetadata:\n  name: default\n  namespace: ingress\nspec:\n  defaultCertificate:\n    secretName: vcf-download-wizzard-tls\n' | $K apply -f -
+  # Never serve the login form over plain HTTP: redirect web -> websecure.
+  printf 'apiVersion: traefik.io/v1alpha1\nkind: Middleware\nmetadata:\n  name: redirect-https\n  namespace: %s\nspec:\n  redirectScheme:\n    scheme: https\n    permanent: true\n' "$NS" | $K apply -f -
+  $K -n "$NS" annotate ingress vcf-download-wizzard --overwrite \
+     "traefik.ingress.kubernetes.io/router.middlewares=$NS-redirect-https@kubernetescrd"
+  # Large tool-archive uploads: lift Traefik's 60s entrypoint read timeout (once).
+  if ! sudo microk8s helm3 get values traefik -n ingress 2>/dev/null | grep -q "readTimeout"; then
+    log "Traefik: disabling the 60s request read timeout for uploads"
+    sudo microk8s helm3 upgrade traefik traefik/traefik -n ingress --reuse-values \
+      --version "$(sudo microk8s helm3 list -n ingress -o json | sed -n 's/.*"chart":"traefik-\([^"]*\)".*/\1/p')" \
+      --set-string ports.websecure.transport.respondingTimeouts.readTimeout=0s \
+      --set-string ports.websecure.transport.respondingTimeouts.idleTimeout=1800s
+    $K -n ingress rollout status ds/traefik --timeout=180s 2>/dev/null || $K -n ingress rollout status deploy/traefik --timeout=180s
+  fi
 else
   CTRL=$($K -n ingress get ds -o name | head -1)
   if [ -n "$CTRL" ] && ! $K -n ingress get "$CTRL" -o jsonpath='{.spec.template.spec.containers[0].args}' \
