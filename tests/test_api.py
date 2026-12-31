@@ -274,3 +274,30 @@ def test_friendly_hint_for_bad_activation_code(client):
     r = client.post("/api/auth/verify", headers=H).json()
     assert r["ok"] is False
     assert "activation code" in r["hint"]["title"].lower()
+
+
+def test_failed_job_status_carries_a_hint(client):
+    import time as _t
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "WRONG"}, headers=H)
+    client.put("/api/settings", json={"depot_store": "/tmp/vcfw-test-depot"}, headers=H)
+    jid = client.post("/api/downloads/start", json={"kind": "binaries", "ids": ["abc"]}, headers=H).json()["job_id"]
+    for _ in range(100):
+        st = client.get(f"/api/jobs/{jid}").json()
+        if st["state"] not in ("running", "starting"):
+            break
+        _t.sleep(0.1)
+    assert st["state"] == "failed"
+    assert "activation code" in st["hint"]["title"].lower()
+
+
+def test_tool_logs_found_in_real_tool_layout(client):
+    """vcf-download-tool 9.1.2 writes <root>/log/vdt.log (not logs/)."""
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    (FAKE_ROOT / "log").mkdir()
+    (FAKE_ROOT / "log" / "vdt.log").write_text("line1\nWriting to console: Version: 9.1.2\n")
+    r = client.get("/api/tool/logs").json()
+    assert "vdt.log" in r["files"] and r["name"] == "vdt.log"
+    assert "Version: 9.1.2" in r["data"]

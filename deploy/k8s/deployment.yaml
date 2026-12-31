@@ -38,6 +38,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: vcf-download-wizzard
+            - secretRef:
+                # VCFW_SECRET_KEY: Fernet key that encrypts the saved activation code (created by deploy.sh)
+                name: vcf-download-wizzard-key
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,8 +64,13 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: data
+              mountPath: /data
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 4Gi   # spool for uploading the tool archive to the VM
+        - name: data
+          persistentVolumeClaim:
+            claimName: vcf-download-wizzard-data
       terminationGracePeriodSeconds: 20

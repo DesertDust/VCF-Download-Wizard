@@ -14,7 +14,7 @@ log "Waiting for MicroK8s"
 sudo microk8s status --wait-ready >/dev/null
 sudo usermod -a -G microk8s "$USER" || true
 
-for addon in dns ingress; do
+for addon in dns hostpath-storage ingress; do
   if ! sudo microk8s status --format short 2>/dev/null | grep -q "core/${addon}: enabled"; then
     log "Enabling addon: $addon"
     retry sudo microk8s enable "$addon"

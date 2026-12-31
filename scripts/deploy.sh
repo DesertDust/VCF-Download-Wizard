@@ -32,6 +32,11 @@ fi
 
 log "Applying manifests"
 $K apply -f deploy/k8s/namespace.yaml
+if ! $K -n "$NS" get secret vcf-download-wizzard-key >/dev/null 2>&1; then
+  log "Creating the encryption key for saved activation codes (Kubernetes Secret, generated once)"
+  $K -n "$NS" create secret generic vcf-download-wizzard-key \
+     --from-literal=VCFW_SECRET_KEY="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_')"
+fi
 $K -n "$NS" create secret tls vcf-download-wizzard-tls --cert=deploy/tls/tls.crt --key=deploy/tls/tls.key \
    --dry-run=client -o yaml | $K apply -f -
 $K kustomize deploy/k8s | sed "s#$IMG:latest#$IMG:$TAG#g; s#vcf-wizzard.local#$HOST#g" | $K apply -f -

@@ -3,7 +3,9 @@ kind: ConfigMap
 metadata:
   name: vcf-download-wizzard
 data:
-  # Non-secret configuration only. The app never stores credentials.
+  # Non-secret configuration only. The VM password is never stored anywhere.
   SESSION_IDLE_SECONDS: "1800"
   COOKIE_SECURE: "true"
   LOG_LEVEL: "INFO"
+  # server-side memory of the wizard (settings + encrypted activation code), on the PersistentVolume below
+  DATA_DIR: "/data"

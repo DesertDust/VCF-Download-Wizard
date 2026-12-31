@@ -10,38 +10,30 @@
 <body>
   <header class="topbar">
     <a class="brand" href="https://www.ictbit.com" target="_blank" rel="noopener" title="ICTBIT">
-      <img src="/static/brand/ictbit-logo-light.svg" alt="ictbit" height="30">
+      <img src="/static/brand/ictbit-logo-light.svg" alt="ictbit" height="28">
     </a>
     <div class="app-title">
       <span class="app-name">VCF Download Wizzard</span>
       <span class="app-tag">Guiding you through every VCF binary</span>
     </div>
-    <div class="conn" id="conn">
-      <span class="dot off"></span><span id="conn-text">Not connected</span>
+    <div class="top-right">
+      <div class="conn" id="conn"><span class="dot off"></span><span id="conn-text">Not connected</span></div>
+      <details class="menu" id="expert">
+        <summary class="btn ghost small">Expert tools ▾</summary>
+        <div class="menu-pop">
+          <a href="#x/jobs">Download history</a>
+          <a href="#x/commands">All tool commands</a>
+          <a href="#x/help">Live --help forms</a>
+          <a href="#x/logs">Tool log files</a>
+        </div>
+      </details>
       <button class="btn ghost small" id="logout" hidden>Disconnect</button>
     </div>
   </header>
 
-  <div class="layout">
-    <nav class="sidebar" id="nav">
-      <a data-view="connect"><b>1</b> Connect to VM</a>
-      <a data-view="tool"><b>2</b> Download Tool</a>
-      <a data-view="auth"><b>3</b> Authentication</a>
-      <a data-view="depot"><b>4</b> Depot &amp; Proxy</a>
-      <a data-view="downloads"><b>5</b> Available Downloads</a>
-      <a data-view="jobs"><b>6</b> Jobs</a>
-      <a data-view="depotweb"><b>7</b> Depot Web Server</a>
-      <div class="nav-sep">Expert</div>
-      <a data-view="commands"><b>⌘</b> All Commands</a>
-      <a data-view="advanced"><b>?</b> Live --help</a>
-      <a data-view="logs"><b>≡</b> Tool Logs</a>
-      <div class="nav-foot">
-        <div class="secure-note">🔒 Credentials stay in memory only and are never saved.</div>
-      </div>
-    </nav>
+  <nav class="stepper" id="stepper" aria-label="Wizard steps"></nav>
 
-    <main id="main" class="main" aria-live="polite"></main>
-  </div>
+  <main id="main" class="main" aria-live="polite"></main>
 
   <footer class="footer">
     <img src="/static/brand/favicon.svg" alt="" height="16">
@@ -49,7 +41,7 @@
       <a href="https://www.ictbit.com" target="_blank" rel="noopener">ictbit.com</a></span>
   </footer>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

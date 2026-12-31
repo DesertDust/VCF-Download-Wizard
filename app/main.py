@@ -589,7 +589,12 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
 
     @app.get("/api/jobs/{jid}")
     def job(jid: str, request: Request):
-        return sess(request).tool.job_status(jid)
+        s = sess(request)
+        st = s.tool.job_status(jid)
+        if st["state"] in ("failed", "lost"):
+            tail = s.tool.job_log(jid, max(0, (st.get("log_size") or 0) - 8192))["data"]
+            st["hint"] = explain(tail)
+        return st
 
     @app.get("/api/jobs/{jid}/log")
     def job_log(jid: str, request: Request, offset: int = 0):
@@ -608,18 +613,23 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         return {"ok": True}
 
     @app.get("/api/tool/logs")
-    def tool_logs(request: Request, name: str = "vcf-download-tool.log", offset: int = -65536):
+    def tool_logs(request: Request, name: str = "", offset: int = -65536):
         s = sess(request)
         info = s.tool._require()
-        if not _FILENAME.match(name):
+        if name and not _FILENAME.match(name):
             raise HTTPException(400, "bad log name")
-        r = s.remote.run(f"cd {q(info.root)} && ls -1 logs 2>/dev/null; ls -1 bin/logs 2>/dev/null", timeout=20)
-        files = sorted(set(l for l in r.out.splitlines() if l.strip()))
-        path = None
-        for base in (f"{info.root}/logs", f"{info.bin_dir}/logs"):
-            if s.remote.run(f"test -f {q(base + '/' + name)}", timeout=10).rc == 0:
-                path = f"{base}/{name}"
-                break
+        # 9.1.2 writes <root>/log/vdt.log; older builds used logs/ (also esximage.log there)
+        bases = [f"{info.root}/log", f"{info.root}/logs", f"{info.bin_dir}/log", f"{info.bin_dir}/logs"]
+        r = s.remote.run("for d in " + " ".join(q(b) for b in bases) + "; do "
+                         "for f in \"$d\"/*; do [ -f \"$f\" ] && printf '%s\\n' \"$f\"; done; done 2>/dev/null", timeout=20)
+        found = {}
+        for line in r.out.splitlines():
+            if line.strip():
+                found.setdefault(line.rsplit("/", 1)[1], line.strip())
+        files = sorted(found)
+        if not name or name not in found:
+            name = "vdt.log" if "vdt.log" in found else (files[0] if files else name)
+        path = found.get(name)
         data = ""
         if path:
             size = int(s.remote.run(f"stat -c %s {q(path)}", timeout=10).out.strip() or 0)
