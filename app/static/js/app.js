@@ -265,6 +265,45 @@ function envCard(env) {
   return card(h("h2", {}, "VM facts"), h("dl", { class: "kv" }, Object.entries(env).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
 }
 
+// ------------------------------------------------------------------ folder picker (browse + new folder)
+// Binds to a text input: browsing a folder writes its path into the input; files are selectable unless dirsOnly.
+function folderPicker(input, { dirsOnly = false } = {}) {
+  const box = h("div", { class: "picker", hidden: true });
+  let cwd = null;
+  const join = (a, b) => (a.replace(/\/$/, "") + "/" + b).replace(/^\/\//, "/");
+  async function open(path) {
+    let p = path || input.value.trim() || "~", r = null;
+    for (let i = 0; i < 12 && !r; i++) {  // typed path may not exist yet: walk up to the nearest existing parent
+      try { r = await api("GET", "/api/tool/browse?path=" + encodeURIComponent(p)); }
+      catch (e) { if (path || p === "/" || p === "~" || !p.startsWith("/")) throw e; p = p.replace(/\/[^/]+\/?$/, "") || "/"; }
+    }
+    cwd = r.path; input.value = r.path; box.hidden = false; render(r.entries);
+  }
+  function render(entries) {
+    const list = h("div", { class: "browse" });
+    list.append(h("div", { onclick: () => open(cwd.replace(/\/[^/]+\/?$/, "") || "/").catch(e => toast(e.message, true)) }, "⬆ .."));
+    entries.filter(e => !dirsOnly || e.endsWith("/")).forEach(e => list.append(h("div", {
+      onclick: () => e.endsWith("/") ? open(join(cwd, e.slice(0, -1))).catch(x => toast(x.message, true)) : (input.value = join(cwd, e)),
+    }, (e.endsWith("/") ? "📁 " : "📄 ") + e)));
+    const form = h("div", { class: "row newdir", hidden: true });
+    const name = h("input", { placeholder: "new folder name", maxlength: "255", autocomplete: "off" });
+    const create = h("button", { class: "btn small" }, "Create");
+    const cancel = h("button", { class: "btn ghost small", onclick: () => { form.hidden = true; } }, "Cancel");
+    const doCreate = () => busy(create, async () => {
+      const r = await api("POST", "/api/fs/mkdir", { parent: cwd, name: name.value.trim() });
+      toast("Created " + r.path); await open(r.path);
+    }).catch(() => {});
+    create.addEventListener("click", doCreate);
+    name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") doCreate(); if (ev.key === "Escape") form.hidden = true; });
+    form.append(name, create, cancel);
+    const newBtn = h("button", { class: "btn ghost small", onclick: () => { form.hidden = false; name.value = ""; name.focus(); } }, "+ New folder");
+    const closeBtn = h("button", { class: "btn ghost small", onclick: () => { box.hidden = true; } }, "Close");
+    clear(box).append(h("div", { class: "picker-bar" }, h("code", {}, cwd), newBtn, closeBtn), form, list);
+  }
+  const button = h("button", { class: "btn ghost", onclick: () => open().catch(e => toast(e.message, true)) }, "Browse…");
+  return { button, box, open };
+}
+
 // ------------------------------------------------------------------ VIEW: tool
 async function viewTool() {
   if (needSession()) return;
@@ -280,13 +319,7 @@ async function viewTool() {
   }
   const folder = h("input", { placeholder: "/home/ubuntu/vcf-download-tool-9.1.x", value: (s.settings && s.settings.tool_folder) || "" });
   const result = h("div");
-  const browseBox = h("div", { class: "browse", hidden: true });
-  async function browse(path) {
-    const r = await api("GET", "/api/tool/browse?path=" + encodeURIComponent(path || folder.value || "~"));
-    folder.value = r.path; browseBox.hidden = false; clear(browseBox);
-    browseBox.append(h("div", { onclick: () => browse(r.path.replace(/\/[^/]+\/?$/, "") || "/") }, "⬆ .."));
-    r.entries.forEach(e => browseBox.append(h("div", { onclick: () => e.endsWith("/") ? browse(r.path.replace(/\/$/, "") + "/" + e) : (folder.value = r.path.replace(/\/$/, "") + "/" + e) }, (e.endsWith("/") ? "📁 " : "📄 ") + e)));
-  }
+  const toolPicker = folderPicker(folder);
   const locateBtn = h("button", { class: "btn" }, "Use this folder");
   locateBtn.addEventListener("click", () => busy(locateBtn, async () => {
     clear(result);
@@ -310,8 +343,8 @@ async function viewTool() {
   }).catch(() => {}));
   m.append(card(h("h2", {}, "Tool folder on the VM"),
     h("div", { class: "row" }, field("Folder", folder, "Root folder, its bin/ folder, or the binary itself"),
-      h("button", { class: "btn ghost", onclick: () => browse().catch(e => toast(e.message, true)) }, "Browse…"), locateBtn),
-    browseBox, result));
+      toolPicker.button, locateBtn),
+    toolPicker.box, result));
 
   // upload archive
   const file = h("input", { type: "file", accept: ".tar.gz,.tgz" });
@@ -332,9 +365,10 @@ async function viewTool() {
     };
     xhr.send(fd);
   });
+  const destPicker = folderPicker(dest, { dirsOnly: true });
   m.append(card(h("h2", {}, "Don't have it on the VM yet?"),
     h("p", { class: "muted" }, "Upload the archive from your workstation; the wizard copies it over SSH and extracts it."),
-    h("div", { class: "row" }, field("Archive", file), field("Destination folder on VM", dest), upBtn), prog));
+    h("div", { class: "row" }, field("Archive", file), field("Destination folder on VM", dest), destPicker.button, upBtn), destPicker.box, prog));
 
   // CEIP
   const ceip = h("select", {}, h("option", { value: "" }, "— choose —"), h("option", { value: "DISABLE" }, "DISABLE"), h("option", { value: "ENABLE" }, "ENABLE"));
@@ -440,8 +474,9 @@ async function viewDepot() {
     await api("POST", "/api/depot/create", { path: path.value.trim() });
     state.session.settings.depot_store = path.value.trim(); markDone(); toast("Depot store set"); showUsage();
   }).catch(() => {}));
-  m.append(card(h("h2", {}, "Depot store"), h("div", { class: "row" }, field("Folder on VM", path, "Created with sudo if needed and owned by your SSH user"), useBtn,
-    h("button", { class: "btn ghost", onclick: showUsage }, "Refresh usage")), usage));
+  const depotPicker = folderPicker(path, { dirsOnly: true });
+  m.append(card(h("h2", {}, "Depot store"), h("div", { class: "row" }, field("Folder on VM", path, "Created with sudo if needed and owned by your SSH user"), depotPicker.button, useBtn,
+    h("button", { class: "btn ghost", onclick: showUsage }, "Refresh usage")), depotPicker.box, usage));
   showUsage();
 
   const ps = h("input", { value: st.proxy_server || "", placeholder: "proxy.example.com:3128" });

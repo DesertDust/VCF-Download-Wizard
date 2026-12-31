@@ -39,6 +39,8 @@ SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "pr
                  "depot_web"}
 _ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FILENAME = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+# new folder names: letters, digits, space . _ - + @ ; no slash, no leading '-' (option injection), not . / ..
+_DIRNAME = re.compile(r"^(?!-)(?!\.{1,2}$)[A-Za-z0-9 ._+@-]{1,255}$")
 
 
 # ------------------------------------------------------------------ models
@@ -375,6 +377,36 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         if not lines:
             raise HTTPException(404, "folder not found")
         return {"path": lines[0], "entries": lines[1:]}
+
+    @app.post("/api/fs/mkdir")
+    def fs_mkdir(request: Request, body: dict = Body(...)):
+        """Create ONE new folder inside an existing folder (used by the folder browser's 'New folder')."""
+        s = sess(request)
+        parent, name = str(body.get("parent", "")), str(body.get("name", ""))
+        if not parent.startswith("/") or re.search(r"[\x00-\x1f]", parent):
+            raise HTTPException(400, "parent must be an absolute path")
+        if not _DIRNAME.match(name) or name.strip() != name:
+            raise HTTPException(400, "Folder name may contain letters, digits, spaces and . _ - + @ "
+                                     "(no '/', not starting with '-', not '.' or '..')")
+        path = f"{parent.rstrip('/')}/{name}"
+        r = s.remote.run(f"test -d {q(parent)} || {{ echo 'parent folder not found'; exit 3; }}; "
+                         f"test -e {q(path)} && {{ echo 'already exists'; exit 4; }}; mkdir -- {q(path)} 2>&1",
+                         timeout=20)
+        if r.rc == 3:
+            raise HTTPException(404, f"{parent}: folder not found")
+        if r.rc == 4:
+            raise HTTPException(409, f"{path} already exists")
+        if r.rc != 0:
+            if "ermission denied" not in r.output:
+                raise HTTPException(400, r.output.strip() or "mkdir failed")
+            # e.g. under /var/www: create with sudo and hand it to the SSH user
+            run_dir = f"{s.tool.workdir}/tmp/{uuid.uuid4().hex}"
+            script = f"set -e; mkdir -- {q(path)}; chown {q(s.username)}: {q(path)}\n"
+            res = run_sudo_script(s, script, {}, body.get("sudo_password") or s.sudo_password, run_dir, timeout=60)
+            if res["rc"] != 0:
+                raise HTTPException(403, f"No permission to create {path} (sudo failed: {res['output'].strip()})")
+        audit.info("mkdir host=%s path=%s", s.host, path)
+        return {"path": path}
 
     @app.post("/api/tool/extract")
     def extract(body: ExtractIn, request: Request):

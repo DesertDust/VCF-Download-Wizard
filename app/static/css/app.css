@@ -148,6 +148,12 @@ legend { color: var(--sky); padding: 0 6px; font-weight: 600; font-size: 12px; }
 .browse { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
 .browse div { padding: 5px 10px; cursor: pointer; font-family: Consolas, monospace; font-size: 12px; }
 .browse div:hover { background: var(--ink-3); }
+.picker { margin-top: 8px; }
+.picker .browse { margin-top: 6px; }
+.picker-bar { display: flex; gap: 8px; align-items: center; }
+.picker-bar code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sky, #7bc9ff); }
+.picker .newdir { margin-top: 6px; align-items: center; }
+.picker .newdir input { flex: 1; min-width: 220px; }
 
 .footer { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px; font-size: 12px; color: var(--muted);
   border-top: 1px solid var(--line); background: #141414; }

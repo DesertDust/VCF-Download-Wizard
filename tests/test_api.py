@@ -56,6 +56,38 @@ def test_scan_host_key(client):
     assert r.json()["fingerprint"] == "SHA256:abc"
 
 
+def test_mkdir_creates_folder_and_browse_lists_it(client, tmp_path):
+    login(client)
+    parent = tmp_path / "home"
+    r = client.post("/api/fs/mkdir", json={"parent": str(parent), "name": "vcf depot-1"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["path"] == f"{parent}/vcf depot-1"
+    assert (parent / "vcf depot-1").is_dir()
+    assert "vcf depot-1/" in client.get("/api/tool/browse", params={"path": str(parent)}).json()["entries"]
+
+
+def test_mkdir_existing_folder_is_a_clear_error(client, tmp_path):
+    login(client)
+    (tmp_path / "home" / "dup").mkdir(parents=True)
+    r = client.post("/api/fs/mkdir", json={"parent": str(tmp_path / "home"), "name": "dup"}, headers=H)
+    assert r.status_code == 409
+    assert "exists" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "../x", "x\ny", "-rf", "a" * 256])
+def test_mkdir_rejects_bad_names(client, tmp_path, name):
+    login(client)
+    r = client.post("/api/fs/mkdir", json={"parent": str(tmp_path / "home"), "name": name}, headers=H)
+    assert r.status_code == 400
+    assert not any(p.name not in ("home", ".vcf-wizzard") for p in (tmp_path / "home").iterdir())
+
+
+def test_mkdir_requires_absolute_parent_and_session(client):
+    assert client.post("/api/fs/mkdir", json={"parent": "/tmp", "name": "x"}, headers=H).status_code == 401
+    login(client)
+    assert client.post("/api/fs/mkdir", json={"parent": "relative", "name": "x"}, headers=H).status_code == 400
+
+
 def test_login_requires_host_key_fingerprint(client):
     r = client.post("/api/session", json={"host": "10.0.0.5", "username": "ubuntu", "password": "pw"}, headers=H)
     assert r.status_code == 400
