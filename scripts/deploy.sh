@@ -54,8 +54,11 @@ if $K get crd tlsstores.traefik.io >/dev/null 2>&1; then
     sudo microk8s helm3 upgrade traefik traefik/traefik -n ingress --reuse-values \
       --version "$(sudo microk8s helm3 list -n ingress -o json | sed -n 's/.*"chart":"traefik-\([^"]*\)".*/\1/p')" \
       --set-string ports.websecure.transport.respondingTimeouts.readTimeout=0s \
-      --set-string ports.websecure.transport.respondingTimeouts.idleTimeout=1800s
-    $K -n ingress rollout status ds/traefik --timeout=180s 2>/dev/null || $K -n ingress rollout status deploy/traefik --timeout=180s
+      --set-string ports.websecure.transport.respondingTimeouts.idleTimeout=1800s \
+      --set updateStrategy.rollingUpdate.maxSurge=0 --set updateStrategy.rollingUpdate.maxUnavailable=1
+    # hostPort 80/443 DaemonSet: a surge pod can never schedule next to the old one, so replace in place
+    $K -n ingress delete pod --field-selector=status.phase=Running -l app.kubernetes.io/name=traefik --wait=false || true
+    $K -n ingress rollout status ds/traefik --timeout=180s
   fi
 else
   CTRL=$($K -n ingress get ds -o name | head -1)
