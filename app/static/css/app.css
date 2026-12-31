@@ -23,6 +23,7 @@
 html, body { margin: 0; height: 100%; background: var(--ink); color: var(--text); }
 body { display: flex; flex-direction: column; font-size: 14px; }
 a { color: var(--sky); }
+a.btn { text-decoration: none; display: inline-block; }
 code, pre, .mono { font-family: "JetBrains Mono", "Fira Code", Consolas, monospace; }
 
 .topbar {

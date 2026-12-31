@@ -3,6 +3,11 @@
 "use strict";
 
 // ------------------------------------------------------------------ utils
+const BROADCOM_LINKS = {
+  // Support Portal → My Downloads → VMware Cloud Foundation (pick version → Drivers & Tools → VCF download tool)
+  download: "https://support.broadcom.com/group/ecx/productdownloads?subfamily=VMware%20Cloud%20Foundation",
+  docs: "https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/lifecycle-management/binary-management-for-vmware-cloud-foundation/download-bundles-to-an-offline-depot.html",
+};
 const $ = (sel, root = document) => root.querySelector(sel);
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -310,7 +315,15 @@ async function viewTool() {
   const m = clear(main());
   const s = state.session;
   m.append(h("h1", {}, "VCF Download Tool"),
-    h("p", { class: "lead" }, "Point the wizard at the folder where you extracted vcf-download-tool-<version>.tar.gz (from Broadcom Support Portal → My Downloads → VMware Cloud Foundation → Drivers & Tools). If you only have the archive, upload or extract it here."));
+    h("p", { class: "lead" }, "Point the wizard at the folder where you extracted vcf-download-tool-<version>.tar.gz. If you only have the archive, upload or extract it here."),
+    card(h("h2", {}, "Get the tool from Broadcom"),
+      h("ol", { class: "steps" },
+        h("li", {}, "Sign in to the Broadcom Support Portal and open ", h("b", {}, "My Downloads → VMware Cloud Foundation"), "."),
+        h("li", {}, "Click your VCF version (9.1.1 or later), then ", h("b", {}, "Drivers & Tools"), "."),
+        h("li", {}, "Download ", h("b", {}, "VCF download tool"), " (vcf-download-tool-<version>.tar.gz) and upload it below.")),
+      h("div", { class: "row" },
+        h("a", { class: "btn", href: BROADCOM_LINKS.download, target: "_blank", rel: "noopener noreferrer" }, "Open Broadcom downloads ↗"),
+        h("a", { class: "btn ghost", href: BROADCOM_LINKS.docs, target: "_blank", rel: "noopener noreferrer" }, "Broadcom instructions ↗"))));
   if (s.tool) {
     m.append(card(h("h2", {}, "Current tool"), h("dl", { class: "kv" },
       h("dt", {}, "Version"), h("dd", {}, s.tool.version || "unknown"), h("dt", {}, "Folder"), h("dd", {}, s.tool.root),
@@ -367,7 +380,8 @@ async function viewTool() {
   });
   const destPicker = folderPicker(dest, { dirsOnly: true });
   m.append(card(h("h2", {}, "Don't have it on the VM yet?"),
-    h("p", { class: "muted" }, "Upload the archive from your workstation; the wizard copies it over SSH and extracts it."),
+    h("p", { class: "muted" }, "Upload the archive from your workstation; the wizard copies it over SSH and extracts it. ",
+      h("a", { href: BROADCOM_LINKS.download, target: "_blank", rel: "noopener noreferrer" }, "Download it from Broadcom ↗")),
     h("div", { class: "row" }, field("Archive", file), field("Destination folder on VM", dest), destPicker.button, upBtn), destPicker.box, prog));
 
   // CEIP
