@@ -192,6 +192,7 @@ function renderChrome() {
   $("#logout").hidden = !s;
   $("#expert").hidden = !s;
   $("#storage-link").hidden = !s;
+  $("#inventory-link").hidden = !s;
 }
 function page(stepId, title, lead, ...content) {
   const m = clear(main()); m.classList.remove("wide");
@@ -651,7 +652,7 @@ function inventoryCard(inv) {
   inv.sections.forEach(sct => rows.push(h("tr", {}, h("td", {}, sct.path), h("td", { class: "muted" }, "—"), h("td", {}, fmtKB(sct.kb)), h("td", {}))));
   return h("details", { class: "more", open: state.openInventory || null, ontoggle: (e) => { state.openInventory = e.target.open; } },
     h("summary", {}, `Already downloaded: ${fmtKB(inv.total_kb)} in ${inv.store} · ${inv.components.length} component${inv.components.length === 1 ? "" : "s"}`),
-    h("div", { class: "inner" }, rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "data" },
+    h("div", { class: "inner" }, h("p", {}, h("a", { href: "#x/inventory" }, "Open the inventory and clean up old packages →")), rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "data" },
       h("thead", {}, h("tr", {}, h("th", {}, "Component / folder"), h("th", {}, "Files"), h("th", {}, "Size"), h("th", {}, "Examples"))), h("tbody", {}, rows))) :
       h("p", { class: "muted" }, "Nothing yet.")));
 }
@@ -1272,7 +1273,8 @@ function storageWidget(path) {
           needSudoPw() ? h("div", { style: "max-width:220px" }, sudo) : null, ex,
           h("a", { href: "#x/storage", class: "small-text" }, "Details"))) : null,
       f.blocked && f.expandable !== 0 ? alertBox("warn", f.blocked) : null,
-      !grow && f.avail < 200 * 1024 ** 3 ? h("p", { class: "muted small-text" }, "Need more space? Enlarge the disk in vSphere, then open ",
+      !grow && f.avail < 200 * 1024 ** 3 ? h("p", { class: "muted small-text" }, "Need more space? ",
+        h("a", { href: "#x/inventory" }, "Clean up old packages"), ", or enlarge the disk in vSphere, then open ",
         h("a", { href: "#x/storage" }, "Server storage"), " and click “Rescan disks”.") : null, out));
   }
   load();
@@ -1335,6 +1337,157 @@ async function viewStorage() {
     render(r.storage);
     clear(log).append(alertBox(r.rc === 0 ? "ok" : "err", h("b", { class: "t" }, r.rc === 0 ? "Disks rescanned" : "Rescan failed"), h("pre", { class: "out" }, r.output.trim() || "(no output)")));
   }, "Rescanning…")));
+  load();
+}
+
+// ================================================================== depot inventory + cleanup of old packages
+const fmtAge = (d) => d <= 0 ? "today" : d === 1 ? "yesterday" : d < 60 ? `${d} days ago` : d < 730 ? `${Math.round(d / 30)} months ago` : `${Math.round(d / 365)} years ago`;
+async function viewInventory() {
+  const m = expertPage("Depot inventory", "Everything in the download folder, package by package. Old packages are picked out by your cleanup rules — you decide what is removed.");
+  m.querySelector(".eyebrow").textContent = "Depot";
+  const st = settings();
+  const store = h("input", { value: state.invStore || state.ui.inv_store || st.depot_store || (st.repo && st.repo.web_root) || "/var/www/html" });
+  const picker = folderPicker(store, { dirsOnly: true, onChange: () => load() });
+  const refresh = h("button", { class: "btn ghost" }, "↻ Refresh");
+  const statsBox = h("div"); const rulesBox = h("div"); const listBox = h("div"); const bar = h("div"); const jobBox = h("div");
+  m.append(card(h("div", { class: "row" }, field("Depot folder", store, "Your download folder, or the web folder of an offline repository"), picker.button, refresh), picker.box),
+    statsBox, rulesBox, listBox, jobBox, bar);
+  let rep = null; let selected = new Set(); let onlyRemovable = false; let filter = "";
+  async function saveRules(patch) {
+    try { rep.rules = (await api("PUT", "/api/depot/cleanup/rules", patch)).rules; state.session.settings.cleanup = rep.rules; }
+    catch (e) { toast(e.message, true); }
+    await load();   // rules changed: re-select by the new rules (never keep a now-protected package ticked)
+  }
+  function drawRules() {
+    const r = rep.rules;
+    const days = h("input", { type: "number", min: "0", max: "3650", value: String(r.min_age_days), style: "width:90px" });
+    days.addEventListener("change", () => saveRules({ min_age_days: Math.max(0, +days.value || 0) }));
+    const inc = h("input", { type: "checkbox", checked: r.remove_incomplete });
+    inc.addEventListener("change", () => saveRules({ remove_incomplete: inc.checked }));
+    const chips = h("div", { class: "row center" }, (r.protect_releases || []).map(v => h("span", { class: "chip" }, "VCF " + v,
+      h("button", { class: "x", title: "Stop protecting " + v, onclick: () => setReleases(r.protect_releases.filter(x => x !== v)) }, "×"))));
+    const relSel = h("select", { "aria-label": "VCF release" }, h("option", { value: "" }, "Add a VCF release…"));
+    if (rep.can_check_releases) loadReleases().then(list => list.forEach(v => { if (!(r.protect_releases || []).includes(v)) relSel.append(h("option", { value: v }, v)); }));
+    relSel.addEventListener("change", () => { if (relSel.value) setReleases([...(r.protect_releases || []), relSel.value]); });
+    const never = h("input", { placeholder: "e.g. VCFDT, VCENTER", value: (r.never_clean || []).join(", ") });
+    never.addEventListener("change", () => saveRules({ never_clean: never.value.toUpperCase().split(/[\s,]+/).filter(Boolean) }));
+    const box = h("details", { class: "more", open: state.invRulesOpen !== false || null, ontoggle: (e) => { state.invRulesOpen = e.target.open; } },
+      h("summary", {}, "Cleanup rules — what counts as “old”"),
+      h("div", { class: "inner" },
+        h("div", { class: "rule" }, h("b", {}, "Keep the newest"), segmented(["1", "2", "3", "5"], String(r.keep_versions), (v) => saveRules({ keep_versions: +v })),
+          h("span", {}, "versions of every component"), h("div", { class: "hint" }, "2 is a good default: the current version plus one to fall back to.")),
+        h("div", { class: "rule" }, h("b", {}, "Never remove anything downloaded in the last"), days, h("span", {}, "days"),
+          h("div", { class: "hint" }, "Protects downloads you just made for an upcoming install or upgrade.")),
+        h("div", { class: "rule" }, h("b", {}, "Always keep everything in these VCF releases"), chips,
+          rep.can_check_releases ? relSel : h("span", { class: "muted small-text" }, "(needs the download tool and the Broadcom activation code on this server)"),
+          h("div", { class: "hint" }, "The wizard asks Broadcom which component versions belong to the release, including all patches.")),
+        h("div", { class: "rule" }, h("b", {}, "Never clean these components"), h("div", { style: "flex:1;min-width:220px" }, never)),
+        h("label", { class: "check" }, inc, h("span", {}, h("b", {}, "Remove incomplete downloads"), " — partial or empty files left by an interrupted download (never while a download is running)"))));
+    clear(rulesBox).append(box);
+  }
+  async function setReleases(list) {
+    clear(rulesBox).append(card(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Asking Broadcom which packages belong to " + (list.join(", ") || "…") + "…")));
+    try {
+      const r = await api("POST", "/api/depot/cleanup/releases", { releases: list });
+      Object.entries(r.errors || {}).forEach(([k, v]) => toast(`VCF ${k}: ${v}`, true));
+    } catch (e) { toast(e.message, true); }
+    await load();   // rules changed: re-select by the new rules (never keep a now-protected package ticked)
+  }
+  function drawStats() {
+    const sm = rep.summary;
+    clear(statsBox).append(h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("b", {}, fmtKB(rep.total_kb)), h("span", {}, "in the depot")),
+      h("div", { class: "stat" }, h("b", {}, String(sm.packages)), h("span", {}, `packages in ${rep.components.length} components`)),
+      h("div", { class: "stat" + (sm.remove_bytes ? " warn" : "") }, h("b", {}, fmtBytes(sm.remove_bytes)), h("span", {}, `can be freed (${sm.remove_packages} old package${sm.remove_packages === 1 ? "" : "s"})`))));
+  }
+  function drawList() {
+    const fl = h("input", { class: "filter", placeholder: "Filter components…", value: filter, "aria-label": "Filter" });
+    fl.addEventListener("input", () => { filter = fl.value; drawTable(); });
+    const only = h("input", { type: "checkbox", checked: onlyRemovable });
+    only.addEventListener("change", () => { onlyRemovable = only.checked; drawTable(); });
+    const tableBox = h("div");
+    clear(listBox).append(h("div", { class: "row center", style: "margin:18px 0 8px" }, h("h2", { style: "margin:0" }, "Packages"), h("span", { class: "spacer" }), fl,
+      h("label", { class: "check", style: "margin:0" }, only, h("span", {}, "Only show what the rules would remove"))), tableBox);
+    function drawTable() {
+      const tb = h("tbody");
+      const f = filter.trim().toLowerCase();
+      for (const c of rep.components) {
+        if (f && !c.name.toLowerCase().includes(f)) continue;
+        const pk = c.packages.filter(p => !onlyRemovable || p.action === "remove");
+        if (onlyRemovable && !pk.length) continue;
+        const removable = c.packages.filter(p => p.action === "remove").length;
+        tb.append(h("tr", { class: "group" }, h("td", { colspan: "8" }, h("b", {}, c.name), h("span", { class: "muted small-text" },
+          `  ${c.packages.length} version${c.packages.length === 1 ? "" : "s"} · ${fmtBytes(c.bytes)}` + (removable ? ` · ${removable} old` : "")))));
+        for (const p of pk) {
+          const cb = h("input", { type: "checkbox", checked: selected.has(p.key), "aria-label": "remove " + p.key });
+          cb.addEventListener("change", () => { cb.checked ? selected.add(p.key) : selected.delete(p.key); tr.classList.toggle("sel", cb.checked); drawBar(); });
+          const pinned = (rep.rules.pinned || []).includes(p.key);
+          const pin = h("button", { class: "btn link small-text", title: pinned ? "Unpin: let the rules decide again" : "Pin: always keep this package" }, pinned ? "📌 pinned" : "pin");
+          pin.addEventListener("click", () => saveRules({ pinned: pinned ? rep.rules.pinned.filter(x => x !== p.key) : [...(rep.rules.pinned || []), p.key] }));
+          const files = h("details", { class: "files" }, h("summary", {}, `${p.files.length} file${p.files.length === 1 ? "" : "s"}`),
+            h("div", { class: "mono small-text" }, p.files.map(x => h("div", {}, x.path.split("/").slice(1).join("/"), h("span", { class: "muted" }, "  " + fmtBytes(x.size))))));
+          const tr = h("tr", { class: (selected.has(p.key) ? "sel " : "") + (p.action === "remove" ? "old" : "") },
+            h("td", {}, cb), h("td", { class: "mono" }, p.version), h("td", { class: "mono muted small-text" }, p.build), h("td", {}, files),
+            h("td", {}, fmtBytes(p.bytes)), h("td", { class: "muted" }, fmtAge(p.age_days)),
+            h("td", {}, h("span", { class: "badge " + (p.action === "remove" ? "remove" : "keep") }, p.action === "remove" ? "Old" : "Keep"),
+              h("span", { class: "muted small-text" }, " " + p.reason)),
+            h("td", {}, pin));
+          tb.append(tr);
+        }
+        if (c.other_files.length && !onlyRemovable) {
+          tb.append(h("tr", { class: "support" }, h("td", {}), h("td", { colspan: "7", class: "muted small-text" },
+            `${c.other_files.length} support file${c.other_files.length === 1 ? "" : "s"} (${fmtBytes(c.other_files.reduce((a, x) => a + x.size, 0))}) — manifests and other files without a version, managed by the tool, never cleaned`)));
+        }
+      }
+      clear(tableBox).append(tb.children.length ? h("div", { class: "table-wrap" }, h("table", { class: "data inv" },
+        h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Version"), h("th", {}, "Build"), h("th", {}, "Files"), h("th", {}, "Size"), h("th", {}, "Downloaded"), h("th", {}, "Status"), h("th", {}, ""))), tb))
+        : card(h("p", { class: "muted" }, onlyRemovable ? "Nothing is old by your rules — the depot is tidy." : "No packages in this folder yet.")));
+    }
+    drawTable();
+    if (rep.sections.length) listBox.append(h("p", { class: "muted small-text", style: "margin-top:12px" }, "Managed by the tool, never cleaned here: ",
+      rep.sections.map(sct => `${sct.path} (${fmtKB(sct.kb)})`).join(" · ")));
+  }
+  function drawBar() {
+    const all = rep.components.flatMap(c => c.packages);
+    const pick = all.filter(p => selected.has(p.key));
+    const bytes = pick.reduce((a, p) => a + p.bytes, 0);
+    const keepers = pick.filter(p => p.action !== "remove").length;
+    const sudo = h("input", { type: "password", autocomplete: "off", placeholder: "sudo password (if asked)", style: "max-width:200px", hidden: !state.invNeedSudo });
+    const go1 = h("button", { class: "btn danger big", disabled: !pick.length }, pick.length ? `Remove ${pick.length} package${pick.length === 1 ? "" : "s"} · frees ${fmtBytes(bytes)}` : "Nothing selected");
+    go1.addEventListener("click", () => quiet(busy(go1, async () => {
+      const warn = keepers ? `\n\n${keepers} of them are marked Keep by your rules.` : "";
+      if (!confirm(`Permanently delete ${pick.length} package(s) (${fmtBytes(bytes)}) from ${rep.store}?${warn}\n\nThis cannot be undone.`)) return;
+      try {
+        const r = await api("POST", "/api/depot/cleanup/start", { keys: pick.map(p => p.key), store: rep.store, sudo_password: sudo.value || null });
+        state.invNeedSudo = false;
+        clear(bar); clear(jobBox).append(jobPanel(r.job_id, { title: "Cleaning up", onDone: () => load() }));
+        jobBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (e) { if (/sudo/.test(e.message)) { state.invNeedSudo = true; drawBar(); } throw e; }
+    }, "Starting…")));
+    const reset = h("button", { class: "btn ghost small" }, "Select by rules");
+    reset.addEventListener("click", () => { selected = new Set(all.filter(p => p.action === "remove").map(p => p.key)); drawList(); drawBar(); });
+    const none = h("button", { class: "btn ghost small" }, "Clear");
+    none.addEventListener("click", () => { selected = new Set(); drawList(); drawBar(); });
+    const viaTool = pick.filter(p => p.bundle_id).length;
+    const how = pick.length ? h("span", { class: "muted small-text" }, viaTool === pick.length ? "Removed with the tool's own cleanup."
+      : viaTool ? `${viaTool} through the tool's own cleanup, ${pick.length - viaTool} by deleting the files.`
+      : "Files are deleted directly (bundle IDs not known yet — they are learned when you list downloads).") : null;
+    clear(bar).append(h("div", { class: "actionbar" }, reset, none, how, h("span", { style: "margin-left:auto" }), sudo, go1));
+  }
+  async function load(keepSelection = false) {
+    state.invStore = store.value.trim();
+    if (state.ui.inv_store !== state.invStore) saveUi({ inv_store: state.invStore });
+    clear(listBox).append(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Reading the depot…"));
+    try { rep = await api("GET", "/api/depot/packages?store=" + encodeURIComponent(state.invStore)); }
+    catch (e) { clear(listBox).append(alertBox("err", e.message)); clear(statsBox); clear(rulesBox); clear(bar); return; }
+    if (!rep.exists) { clear(statsBox); clear(rulesBox); clear(bar); clear(listBox).append(alertBox("warn", "This folder does not exist on the server.")); return; }
+    const keys = new Set(rep.components.flatMap(c => c.packages.map(p => p.key)));
+    selected = keepSelection ? new Set([...selected].filter(k => keys.has(k))) : new Set();
+    if (!keepSelection || !selected.size) rep.components.forEach(c => c.packages.forEach(p => { if (p.action === "remove") selected.add(p.key); }));
+    drawStats(); drawRules(); drawList(); drawBar();
+  }
+  refresh.addEventListener("click", () => quiet(busy(refresh, () => load(), "Refreshing…")));
+  store.addEventListener("change", () => load());
   load();
 }
 
@@ -1437,7 +1590,7 @@ async function viewLogs() {
 
 const VIEWS = { start: viewStart, server: viewServer, tool: viewTool, access: viewAccess, folder: viewFolder, choose: viewChoose,
   progress: viewProgress, export: viewExport, exportrun: viewExportRun, source: viewSource, webserver: viewWebServer, publish: viewPublish };
-const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, logs: viewLogs, storage: viewStorage };
+const EXPERT = { jobs: viewJobsHistory, commands: viewCommands, help: viewHelp, logs: viewLogs, storage: viewStorage, inventory: viewInventory };
 
 // ================================================================== boot
 (async function boot() {

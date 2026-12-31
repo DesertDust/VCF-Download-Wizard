@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 — 2026-12-31
+- **Depot inventory** (📦 Inventory in the header): every component in the depot with its versions, builds, files,
+  size and download date; support files (manifests) and tool-managed sections (metadata, vSAN HCL, ESX patch store)
+  are shown but never cleaned.
+- **Cleanup of old packages** with rules saved per server:
+  keep the newest N versions of each component (default 2) · never remove downloads younger than N days (default 14)
+  · always keep everything in chosen VCF releases (looked up with `binaries list --vcf-version X --latest=false`,
+  all patch levels) · never clean chosen components · remove incomplete downloads (not while a download runs) ·
+  📌 pin single packages. The rules preselect; you tick/untick, then one "Remove N packages · frees X GB".
+  Packages with a known bundle ID are removed with the tool's own `binaries cleanup --id=…`; the rest by deleting
+  the files. Bundle IDs are learned automatically from every list you run.
+- **Server storage** (see 1.2.0 notes below) and the Wizzard → Wizard rename ship in this release.
+
 ## 1.2.0 — 2026-12-31
 - Start screen with three tasks: **Download VCF binaries**, **Export as a zip**, **Set up an offline repository**.
 - Server picker: saved servers (with optional names), switch server, forget server.

@@ -12,14 +12,15 @@ import shlex
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
+from typing import Annotated, Callable
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from . import __version__, storage
+from . import depot_inventory as dinv
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
 from .profiles import SETTINGS_KEYS, ProfileStore
 from .repo import RepoConfig, RepoError, render_export_script, render_repo_script
@@ -130,6 +131,29 @@ class RepoIn(BaseModel):
     key_pem: str | None = None
     regenerate_cert: bool = False
     dry_run: bool = False
+
+
+class CleanupRulesIn(BaseModel):
+    keep_versions: int | None = Field(default=None, ge=1, le=20)
+    min_age_days: int | None = Field(default=None, ge=0, le=3650)
+    remove_incomplete: bool | None = None
+    protect_releases: list[Annotated[str, StringConstraints(pattern=r"^\d+\.\d+(\.\d+){0,2}$")]] | None = \
+        Field(default=None, max_length=20)
+    never_clean: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,64}$")]] | None = \
+        Field(default=None, max_length=100)
+    pinned: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,64}\|\d{6,9}$")]] | None = \
+        Field(default=None, max_length=2000)
+
+
+class CleanupReleasesIn(BaseModel):
+    releases: list[Annotated[str, StringConstraints(pattern=r"^\d+\.\d+(\.\d+){0,2}$")]] = Field(max_length=10)
+
+
+class CleanupStartIn(BaseModel):
+    keys: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}\|\d{6,9}$")]] = \
+        Field(min_length=1, max_length=2000)
+    store: str | None = None
+    sudo_password: str | None = None
 
 
 class StorageIn(BaseModel):
@@ -308,7 +332,20 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         res = s.tool.run(built)
         if res.get("rc"):
             res["hint"] = explain(res.get("output", ""))
+        elif cmd.key in ("binaries list", "artifacts list") and res.get("table"):
+            learn_bundle_ids(s, dinv.index_from_table(res["table"]))
         return res
+
+    def learn_bundle_ids(s: Session, found: dict[str, str]) -> None:
+        """Remember COMPONENT|build -> bundle id from list output, so cleanup can use the tool's own cleanup."""
+        if not found:
+            return
+        idx = dict(s.settings.get("bundle_index") or {})
+        if all(idx.get(k) == v for k, v in found.items()):
+            return
+        idx.update(found)
+        s.settings["bundle_index"] = dict(list(idx.items())[-5000:])
+        save_settings(s)
 
     def run_sudo_script(s: Session, script: str, files: dict[str, str], sudo_password: str | None,
                         run_dir: str, timeout: float = 1800) -> dict:
@@ -716,6 +753,93 @@ true""", timeout=300)
                 done.update(j.get("ids") or [])
         return {"exists": True, "store": store, "total_kb": total, "sections": sections,
                 "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done)}
+
+    # ---------------------------------------------------------- depot inventory + cleanup of old packages
+    def _inv_store(s: Session, store: str | None) -> str:
+        store = (store or s.settings.get("depot_store") or "").strip()
+        if not store:
+            raise HTTPException(400, "Choose the download folder first")
+        if not store.startswith("/") or re.search(r"[\x00-\x1f]", store):
+            raise HTTPException(400, "Enter a full path, starting with /")
+        return store.rstrip("/") or "/"
+
+    def _inv_plan(s: Session, store: str) -> dict:
+        rep = dinv.parse_scan(s.remote.run(dinv.scan_script(store), timeout=300).out)
+        active = any(j.get("state") in ("running", "starting") and re.search(r"download|binaries|artifacts", j.get("key") or "")
+                     for j in s.tool.list_jobs(limit=30))
+        rep = dinv.plan(rep, s.settings.get("cleanup"), boms=s.settings.get("release_boms"),
+                                   ids=s.settings.get("bundle_index"), active_download=active)
+        rep["store"] = store
+        rep["can_check_releases"] = bool(s.tool.info and s.depot_credential)
+        return rep
+
+    @app.get("/api/depot/packages")
+    def depot_packages(request: Request, store: str | None = None):
+        """Inventory of the depot as packages (component + version) with what the cleanup rules would do."""
+        s = sess(request)
+        return _inv_plan(s, _inv_store(s, store))
+
+    @app.put("/api/depot/cleanup/rules")
+    def cleanup_rules(body: CleanupRulesIn, request: Request):
+        s = sess(request)
+        rules = {**dinv.DEFAULT_RULES, **(s.settings.get("cleanup") or {}),
+                 **{k: v for k, v in body.model_dump().items() if v is not None}}
+        s.settings["cleanup"] = rules
+        save_settings(s)
+        return {"rules": rules}
+
+    @app.post("/api/depot/cleanup/releases")
+    def cleanup_releases(body: CleanupReleasesIn, request: Request):
+        """Protect whole VCF releases: ask Broadcom (binaries list, all patch levels) which packages belong to them."""
+        s = sess(request)
+        boms = dict(s.settings.get("release_boms") or {})
+        errors = {}
+        for rel in body.releases:
+            if rel in boms:
+                continue
+            res = run_or_start(s, CATALOG["binaries list"], {"vcf-version": rel, "latest": "false"}, False, None)
+            if res.get("rc"):
+                errors[rel] = (res.get("hint") or {}).get("title") or "could not list the release"
+                continue
+            idx = dinv.index_from_table(res.get("table") or {})
+            boms[rel] = sorted(idx)
+        s.settings["release_boms"] = {k: v for k, v in boms.items() if k in body.releases or k in
+                                      (s.settings.get("cleanup") or {}).get("protect_releases", [])}
+        rules = {**dinv.DEFAULT_RULES, **(s.settings.get("cleanup") or {}),
+                 "protect_releases": [r for r in body.releases if r in boms]}
+        s.settings["cleanup"] = rules
+        save_settings(s)
+        return {"boms": {k: boms[k] for k in body.releases if k in boms}, "errors": errors, "rules": rules}
+
+    @app.post("/api/depot/cleanup/start")
+    def cleanup_start(body: CleanupStartIn, request: Request):
+        """Remove the chosen packages (any package the user ticked - the rules only preselect)."""
+        s = sess(request)
+        store = _inv_store(s, body.store)
+        rep = _inv_plan(s, store)
+        by_key = {p["key"]: p for c in rep["components"] for p in c["packages"]}
+        missing = [k for k in body.keys if k not in by_key]
+        if missing:
+            raise HTTPException(400, f"not in the depot (refresh the inventory): {', '.join(missing[:5])}")
+        pkgs = [by_key[k] for k in body.keys]
+        writable = s.remote.run(f"test -w {q(store + '/PROD/COMP')} && echo yes || echo no", timeout=20).out.strip() == "yes"
+        tool_bin = None
+        if writable and s.tool.info:
+            tool_bin = f"{s.tool.info.root}/bin/vcf-download-tool"
+            try:
+                s.tool.ensure_ceip()
+            except Exception:
+                tool_bin = None
+        try:
+            script = dinv.render_cleanup_script(store, pkgs, tool_bin=tool_bin)
+        except dinv.InventoryError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        sudo, secrets = (None, {}) if writable else _sudo_mode(s, body.sudo_password)
+        mb = sum(p["bytes"] for p in pkgs) // (1024 * 1024)
+        audit.info("cleanup host=%s store=%s packages=%s", s.host, store, ",".join(body.keys))
+        jid = s.tool.start_script_job(script, title=f"Clean up {len(pkgs)} old package(s) (~{mb} MB)", key="cleanup",
+                                      secrets=secrets, sudo=sudo)
+        return {"job_id": jid}
 
     # ---------------------------------------------------------- server storage (free space, expand disk)
     def _has_sudo(s: Session, pw: str | None) -> bool:

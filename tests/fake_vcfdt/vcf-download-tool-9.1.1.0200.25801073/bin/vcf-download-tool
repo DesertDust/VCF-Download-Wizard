@@ -182,6 +182,20 @@ def main(argv):
             open(os.path.join(store, "PROD", "COMP", "VCENTER", "VMware-VCSA-all-9.1.2.0100-26005978.iso"), "w").write("x")
         print("Download completed successfully.")
         return 0
+    if cmd == "binaries cleanup":
+        store = opt(argv, "--depot-store") or opt(argv, "-d")
+        ids = (opt(argv, "--id") or "").split(",")
+        with open(os.path.join(ROOT, "cleanup-calls.log"), "a") as f:
+            f.write(" ".join(argv) + "\n")
+        known = {"0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa": "VCENTER/VMware-VCSA-all-9.1.2.0100-26005978.iso",
+                 "7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb": "NSX_T_MANAGER/nsx-unified-appliance-9.1.2.0.25929667.ova"}
+        for i in ids:
+            p = os.path.join(store, "PROD", "COMP", known.get(i, "-none-"))
+            if os.path.exists(p):
+                os.remove(p)
+                print(f"Deleted binary {i}")
+        print("Cleanup completed successfully.")
+        return 0
     print(f"executed: {' '.join(argv)}")
     return 0
 

@@ -23,7 +23,7 @@ from cryptography.fernet import Fernet, InvalidToken
 log = logging.getLogger("vcfw.profiles")
 
 SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "proxy_https", "ceip", "depot_web",
-                 "repo", "export"}
+                 "repo", "export", "cleanup", "release_boms", "bundle_index"}
 UI_MAX_BYTES = 64 * 1024
 
 

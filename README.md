@@ -23,6 +23,9 @@ Start by picking a task, then a server (saved servers are remembered, with optio
 | **Export as a zip** | server with the downloads | Folder + zip path (+ Apache packages for an offline install) → Progress → download link / scp hint |
 | **Set up an offline repository** | air-gapped server | Depot files (zip on the server, upload, or an existing folder) → Web server (name, IP, login mode) → Publish (installs Apache offline, unpacks, HTTPS + basic auth, self-test, certificate) |
 
+**Depot inventory** (📦 Inventory): every package (component + version) in the depot, and cleanup of old packages
+by rules you set — keep the newest N versions, keep whole VCF releases, protect recent downloads, pin packages.
+
 **Server storage** (💾 Storage): free space per filesystem, disk space not in use yet, Refresh, online
 **Expand** (no reboot) and a rescan after you enlarge the virtual disk in vSphere.
 

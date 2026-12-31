@@ -277,3 +277,25 @@ legend { color: var(--primary); padding: 0 6px; font-weight: 600; font-size: 12p
   h1 { font-size: 22px; }
   .split { flex-direction: column; }
 }
+
+/* ---- depot inventory + cleanup ---------------------------------------------------------------- */
+.rule { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.rule:last-of-type { border-bottom: 0; }
+.rule > .hint { flex-basis: 100%; margin: 0; }
+.rule .segmented { margin: 0; }
+.chip { display: inline-flex; align-items: center; gap: 4px; background: var(--primary-soft, #eeeafd); color: var(--primary, #5636d1);
+  border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 13px; font-weight: 600; }
+.chip .x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 6px; }
+table.data.inv tr.group td { background: var(--surface-2, #f6f7fb); border-top: 1px solid var(--line-2); padding-top: 10px; }
+table.data.inv tr.old td { background: #fffafa; }
+table.data.inv tr.sel td { background: var(--err-soft); }
+table.data.inv tr.support td { padding-top: 4px; padding-bottom: 10px; }
+table.data.inv td { white-space: normal; }
+table.data.inv details.files summary { cursor: pointer; color: var(--muted); }
+.badge.keep { background: var(--ok-soft); color: var(--ok); }
+.badge.remove { background: var(--err); color: #fff; }
+.table-wrap:has(> table.inv) { max-height: none; overflow: visible; }
+.stat.warn b { color: var(--err); }
+.actionbar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 10px; margin-top: 18px;
+  padding: 12px 16px; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 -6px 24px rgba(20, 24, 40, .08); }

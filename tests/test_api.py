@@ -1,3 +1,4 @@
+import os
 import time
 from pathlib import Path
 
@@ -451,3 +452,94 @@ def test_storage_report_runs_on_a_real_host(client):
     assert r.status_code == 200, r.text
     assert any(f["mount"] for f in r.json()["filesystems"])
     assert "/tmp" in r.json()["paths"]
+
+
+# ------------------------------------------------------------------ depot inventory + cleanup
+def _depot(tmp_path, files):
+    store = tmp_path / "depot"
+    now = time.time()
+    for rel, age_days in files:
+        f = store / "PROD" / "COMP" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 1000)
+        os.utime(f, (now - age_days * 86400, now - age_days * 86400))
+    (store / "PROD" / "metadata").mkdir(parents=True, exist_ok=True)
+    return store
+
+
+def _ready(client, tmp_path, files):
+    login(client)
+    assert client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H).status_code == 200
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    store = _depot(tmp_path, files)
+    assert client.put("/api/settings", json={"depot_store": str(store)}, headers=H).status_code == 200
+    return store
+
+
+FILES = [("VCENTER/VMware-VCSA-all-9.1.2.0100-26005978.iso", 30), ("VCENTER/VMware-VCSA-all-9.1.1.0.25700001.iso", 90),
+         ("VCENTER/VMware-VCSA-all-9.1.0.0.25500001.iso", 200), ("NSX_T_MANAGER/nsx-unified-appliance-9.1.2.0.25929667.ova", 30)]
+
+
+def test_packages_inventory_with_default_rules(client, tmp_path):
+    _ready(client, tmp_path, FILES)
+    r = client.get("/api/depot/packages")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    vc = next(c for c in d["components"] if c["name"] == "VCENTER")
+    assert [p["action"] for p in vc["packages"]] == ["keep", "keep", "remove"]
+    assert d["summary"]["remove_packages"] == 1 and d["rules"]["keep_versions"] == 2
+    assert any(s["path"] == "PROD/metadata" for s in d["sections"])
+
+
+def test_cleanup_rules_validated_and_remembered(client, tmp_path):
+    _ready(client, tmp_path, FILES)
+    bad = client.put("/api/depot/cleanup/rules", json={"keep_versions": 0}, headers=H)
+    assert bad.status_code == 422
+    bad = client.put("/api/depot/cleanup/rules", json={"protect_releases": ["9.1; rm -rf /"]}, headers=H)
+    assert bad.status_code == 422
+    r = client.put("/api/depot/cleanup/rules", json={"keep_versions": 1, "min_age_days": 0,
+                                                     "pinned": ["VCENTER|25500001"]}, headers=H)
+    assert r.status_code == 200, r.text
+    vc = next(c for c in client.get("/api/depot/packages").json()["components"] if c["name"] == "VCENTER")
+    assert [p["action"] for p in vc["packages"]] == ["keep", "remove", "keep"]
+    assert client.get("/api/session").json()["settings"]["cleanup"]["keep_versions"] == 1
+
+
+def test_list_runs_teach_bundle_ids_and_release_protection(client, tmp_path):
+    _ready(client, tmp_path, FILES)
+    r = client.post("/api/depot/cleanup/releases", json={"releases": ["9.1.2"]}, headers=H)
+    assert r.status_code == 200, r.text
+    assert "VCENTER|26005978" in r.json()["boms"]["9.1.2"]
+    d = client.get("/api/depot/packages").json()
+    vc = next(c for c in d["components"] if c["name"] == "VCENTER")
+    assert vc["packages"][0]["bundle_id"] == "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa"
+    assert "VCF 9.1.2" in vc["packages"][0]["reason"] or "newest" in vc["packages"][0]["reason"]
+    assert d["rules"]["protect_releases"] == ["9.1.2"]
+
+
+def test_cleanup_job_removes_selected_packages(client, tmp_path):
+    store = _ready(client, tmp_path, FILES)
+    client.post("/api/run", json={"command": "binaries list", "values": {"sku": "VCF"}}, headers=H)   # learns ids
+    keys = ["VCENTER|26005978", "VCENTER|25500001"]
+    r = client.post("/api/depot/cleanup/start", json={"keys": keys}, headers=H)
+    assert r.status_code == 200, r.text
+    jid = r.json()["job_id"]
+    for _ in range(100):
+        st = client.get(f"/api/jobs/{jid}").json()
+        if st["state"] not in ("running", "starting"):
+            break
+        time.sleep(0.1)
+    log = client.get(f"/api/jobs/{jid}/log").json()["data"]
+    assert st["state"] == "succeeded", log
+    left = sorted(p.name for p in (store / "PROD" / "COMP").rglob("*") if p.is_file())
+    assert left == ["VMware-VCSA-all-9.1.1.0.25700001.iso", "nsx-unified-appliance-9.1.2.0.25929667.ova"]
+    calls = list(tmp_path.rglob("cleanup-calls.log"))
+    assert calls
+    assert any("--id=0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa" in p.read_text() for p in calls)
+    assert "Freed" in log
+
+
+def test_cleanup_rejects_unknown_keys(client, tmp_path):
+    _ready(client, tmp_path, FILES)
+    assert client.post("/api/depot/cleanup/start", json={"keys": ["VCENTER|1234567"]}, headers=H).status_code == 400
+    assert client.post("/api/depot/cleanup/start", json={"keys": []}, headers=H).status_code == 422
