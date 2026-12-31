@@ -45,20 +45,26 @@ Lists all available binaries.
       --brand-new-option=<x>
                     An option only the live tool knows about.
 """
-TABLE = """+---------------+---------+--------------+----------+---------+--------------------------------------+
-| Component     | Version | Release Date | Size     | Type    | ID                                   |
-+---------------+---------+--------------+----------+---------+--------------------------------------+
-| VCENTER       | 9.1.0.0 | 05/27/2026   | 12.5 GiB | INSTALL | 0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa |
-| NSX_T_MANAGER | 9.1.0.0 | 05/27/2026   | 11.2 GiB | INSTALL | 7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb |
-+---------------+---------+--------------+----------+---------+--------------------------------------+
+TABLE = """Validating depot credentials.
+Depot credentials are valid.
+------------------------------------------------------------------------------------------------------------------------
+ID                                   | Component     | Component Full Name | Version             | Release Date | Size       | Type   
+------------------------------------------------------------------------------------------------------------------------
+0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa | VCENTER       | VMware vCenter      | 9.1.2.0100.26005978 | 12/17/2026   |   12.5 GiB | INSTALL
+7d2e9a10-2222-4c1d-9f00-bbbbbbbbbbbb | NSX_T_MANAGER | VMware NSX          | 9.1.2.0.25929667    | 11/24/2026   |   11.2 GiB | INSTALL
+------------------------------------------------------------------------------------------------------------------------
+2 elements
+------------------------------------------------------------------------------------------------------------------------
 """
-RELEASES = """+---------+--------------+--------------------------+
-| Version | Release Date | Name                     |
-+---------+--------------+--------------------------+
-| 9.1.1.0 | 09/30/2026   | VMware Cloud Foundation  |
-| 9.1.0.0 | 05/27/2026   | VMware Cloud Foundation  |
-| 9.0.1.0 | 01/20/2026   | VMware Cloud Foundation  |
-+---------+--------------+--------------------------+
+RELEASES = """------------------------------------------------------------------------------------------------------------------------
+Version  | Release Date | Name
+------------------------------------------------------------------------------------------------------------------------
+9.1.2.0  | 11/24/2026   | VMware Cloud Foundation
+9.1.1.0  | 09/30/2026   | VMware Cloud Foundation
+9.0.1.0  | 01/20/2026   | VMware Cloud Foundation
+------------------------------------------------------------------------------------------------------------------------
+3 elements
+------------------------------------------------------------------------------------------------------------------------
 """
 
 
@@ -154,6 +160,13 @@ def main(argv):
         need_auth(argv)
         print(RELEASES)
         return 0
+    if cmd == "metadata download":
+        need_auth(argv)
+        store = opt(argv, "--depot-store") or opt(argv, "-d")
+        os.makedirs(os.path.join(store, "PROD", "metadata"), exist_ok=True)
+        open(os.path.join(store, "PROD", "metadata", "productVersionCatalog.json"), "w").write("{}")
+        print("Metadata download completed successfully.")
+        return 0
     if cmd == "binaries download":
         need_auth(argv)
         store = opt(argv, "--depot-store") or opt(argv, "-d")
@@ -163,6 +176,10 @@ def main(argv):
             time.sleep(float(os.environ.get("FAKE_DELAY", "0.05")))
         os.makedirs(os.path.join(store, "PROD", "COMP"), exist_ok=True)
         open(os.path.join(store, "PROD", "COMP", "bundle.tar"), "w").write("x")
+        ids = opt(argv, "--id") or ""
+        if "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa" in ids:
+            os.makedirs(os.path.join(store, "PROD", "COMP", "VCENTER"), exist_ok=True)
+            open(os.path.join(store, "PROD", "COMP", "VCENTER", "VMware-VCSA-all-9.1.2.0100-26005978.iso"), "w").write("x")
         print("Download completed successfully.")
         return 0
     print(f"executed: {' '.join(argv)}")

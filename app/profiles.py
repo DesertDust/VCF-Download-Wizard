@@ -22,7 +22,8 @@ from cryptography.fernet import Fernet, InvalidToken
 
 log = logging.getLogger("vcfw.profiles")
 
-SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "proxy_https", "ceip", "depot_web"}
+SETTINGS_KEYS = {"tool_folder", "depot_store", "proxy_server", "proxy_user", "proxy_https", "ceip", "depot_web",
+                 "repo", "export"}
 UI_MAX_BYTES = 64 * 1024
 
 
@@ -116,9 +117,21 @@ class ProfileStore:
         p = self.get(pid)
         if not p:
             return None
-        return {"id": pid, "host": p["host"], "port": p["port"], "username": p["username"],
+        st = p.get("settings", {})
+        return {"id": pid, "host": p["host"], "port": p["port"], "username": p["username"], "label": p.get("label"),
                 "fingerprint": p.get("fingerprint"), "has_credential": bool(p.get("secrets", {}).get("credential")),
-                "credential_kind": p.get("secrets", {}).get("kind"), "updated": p.get("updated")}
+                "credential_kind": p.get("secrets", {}).get("kind"), "updated": p.get("updated"),
+                "summary": {"tool_folder": st.get("tool_folder"), "depot_store": st.get("depot_store"),
+                            "repo_url": (st.get("repo") or {}).get("url")}}
+
+    def set_label(self, pid: str, label: str | None) -> None:
+        with self._lock:
+            p = self._profile(pid)
+            if label:
+                p["label"] = label.strip()[:80]
+            else:
+                p.pop("label", None)
+            self._write()
 
     def list_public(self) -> list[dict]:
         ids = sorted(self._data["profiles"], key=lambda k: -self._data["profiles"][k].get("updated", 0))

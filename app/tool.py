@@ -264,30 +264,83 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
             raise ToolError("invalid job id")
         return f"{self.workdir}/jobs/{jid}"
 
-    def start_job(self, built: BuiltCommand, title: str, key: str = "") -> str:
-        info = self._require()
-        self.ensure_ceip()
+    def _new_job(self) -> tuple[str, str]:
         jid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex[:8]
         jdir = self._job_dir(jid)
         self._mkprivate(jdir)
-        final = self._write_secrets(built, f"{jdir}/secrets")
-        command = "./vcf-download-tool " + shlex.join(final.argv)
-        meta = {"id": jid, "title": title, "key": key, "display": final.display, "created": time.time(),
-                "bin_dir": info.bin_dir, "tool_version": info.version}
+        return jid, jdir
+
+    def _launch(self, jid: str, jdir: str, meta: dict, cwd: str, command: str, first_log: str) -> str:
         self.remote.write_file(f"{jdir}/job.json", json.dumps(meta), 0o600)
-        self.remote.write_file(f"{jdir}/run.sh", JOB_SCRIPT.format(job=q(jdir), bin_dir=q(info.bin_dir),
-                                                                     command=command), 0o700)
-        self.remote.write_file(f"{jdir}/output.log", f"$ {final.display}\n", 0o600)
+        self.remote.write_file(f"{jdir}/run.sh", JOB_SCRIPT.format(job=q(jdir), bin_dir=q(cwd), command=command),
+                               0o700)
+        self.remote.write_file(f"{jdir}/output.log", first_log, 0o600)
         r = self._sh(f"cd {q(jdir)} && (setsid bash ./run.sh >/dev/null 2>&1 </dev/null &) ; echo started")
         if r.rc != 0:
             raise ToolError(f"could not start job: {r.output}")
         return jid
 
+    def start_job(self, built: BuiltCommand | list[BuiltCommand], title: str, key: str = "",
+                  meta: dict | None = None) -> str:
+        """Run one tool command - or several in order (stops at the first failure) - detached on the VM."""
+        info = self._require()
+        self.ensure_ceip()
+        steps = built if isinstance(built, list) else [built]
+        if not steps:
+            raise ToolError("nothing to run")
+        jid, jdir = self._new_job()
+        finals = [self._write_secrets(b, f"{jdir}/secrets" + (f"/{i}" if len(steps) > 1 else ""))
+                  for i, b in enumerate(steps, 1)]
+        if len(finals) == 1:
+            command = "./vcf-download-tool " + shlex.join(finals[0].argv)
+            first = f"$ {finals[0].display}\n"
+        else:
+            parts = []
+            for i, f in enumerate(finals, 1):
+                banner = f"===== Step {i} of {len(finals)}: {f.display}"
+                parts.append(f"echo {q(banner)} && ./vcf-download-tool {shlex.join(f.argv)}")
+            command = "( " + " && ".join(parts) + " )"
+            first = "".join(f"# step {i}: {f.display}\n" for i, f in enumerate(finals, 1))
+        m = {"id": jid, "title": title, "key": key, "display": " ; ".join(f.display for f in finals),
+             "created": time.time(), "bin_dir": info.bin_dir, "tool_version": info.version, **(meta or {})}
+        return self._launch(jid, jdir, m, info.bin_dir, command, first)
+
+    def start_script_job(self, script: str, title: str, key: str = "script", secrets: dict[str, str] | None = None,
+                         sudo: str | None = None, meta: dict | None = None) -> str:
+        """Run a bash script detached on the VM (export, repo setup...). No tool needed.
+
+        The script sees $SECRETS (0700 dir with 0600 files, removed when the job ends) and $JOBDIR.
+        sudo: None = run as the SSH user, "nopasswd" = sudo -n, "password" = sudo -S fed from $SECRETS/sudo-password.
+        """
+        jid, jdir = self._new_job()
+        sd = f"{jdir}/secrets"
+        self._mkprivate(sd)
+        for name, content in (secrets or {}).items():
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+                raise ToolError("bad secret name")
+            self.remote.write_file(f"{sd}/{name}", content if content.endswith("\n") else content + "\n", 0o600)
+        self.remote.write_file(f"{jdir}/task.sh", script, 0o700)
+        env = f"SECRETS={q(sd)} JOBDIR={q(jdir)}"
+        if sudo is None:
+            command = f"env {env} bash ./task.sh"
+        elif sudo == "nopasswd":
+            command = f"sudo -n env {env} bash ./task.sh"
+        elif sudo == "password":
+            if "sudo-password" not in (secrets or {}):
+                raise ToolError("sudo password missing")
+            command = f"( sudo -S -p '' env {env} bash ./task.sh < {q(sd + '/sudo-password')} )"
+        else:
+            raise ToolError("bad sudo mode")
+        m = {"id": jid, "title": title, "key": key, "display": title, "created": time.time(), **(meta or {})}
+        return self._launch(jid, jdir, m, jdir, command, f"# {title}\n")
+
     def job_status(self, jid: str) -> dict:
         jdir = self._job_dir(jid)
         r = self._sh(f"""cd {q(jdir)} 2>/dev/null || {{ echo MISSING; exit 0; }}
-pid=$(cat pid 2>/dev/null); ec=$(cat exit_code 2>/dev/null); st=$(cat state 2>/dev/null)
+pid=$(cat pid 2>/dev/null)
 alive=no; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=yes
+# read the result only AFTER the liveness check: a job ending in between must not look "lost"
+ec=$(cat exit_code 2>/dev/null); st=$(cat state 2>/dev/null)
 echo "PID=$pid"; echo "EC=$ec"; echo "ST=$st"; echo "ALIVE=$alive"
 echo "SIZE=$(stat -c %s output.log 2>/dev/null || echo 0)"
 echo "STARTED=$(cat started 2>/dev/null)"; echo "FINISHED=$(cat finished 2>/dev/null)"

@@ -15,13 +15,14 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
 from .profiles import SETTINGS_KEYS, ProfileStore
+from .repo import RepoConfig, RepoError, render_export_script, render_repo_script
 from .remote import RemoteError, SSHRemote, scan_host_key
 from .sessions import Session, SessionStore
 from .tool import ToolError, ToolService
@@ -92,6 +93,43 @@ class DownloadIn(BaseModel):
     kind: str = Field(default="binaries", pattern="^(binaries|artifacts)$")
     ids: list[str]
     depot_store: str | None = None
+
+
+class BatchItem(BaseModel):
+    type: str = Field(pattern="^(binaries|artifacts|esx|metadata)$")
+    ids: list[str] = []
+    force: bool = False
+
+
+class BatchIn(BaseModel):
+    items: list[BatchItem]
+    title: str | None = Field(default=None, max_length=120)
+
+
+class LabelIn(BaseModel):
+    label: str | None = Field(default=None, max_length=80)
+
+
+class ExportIn(BaseModel):
+    source: str
+    dest: str
+    include_apache: bool = True
+
+
+class RepoIn(BaseModel):
+    server_name: str
+    ip: str
+    web_root: str = "/var/www/html"
+    mode: str = "https-basic"
+    username: str = "vcfdepot"
+    port: int | None = None
+    zip_path: str | None = None
+    basic_password: str | None = None
+    sudo_password: str | None = None
+    cert_pem: str | None = None
+    key_pem: str | None = None
+    regenerate_cert: bool = False
+    dry_run: bool = False
 
 
 class DepotWebIn(BaseModel):
@@ -389,6 +427,14 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         audit.info("profile-forgotten id=%s", pid)
         return {"ok": True}
 
+    @app.put("/api/profiles/{pid}/label")
+    def label_profile(pid: str, body: LabelIn):
+        try:
+            profiles.set_label(pid, body.label)
+        except KeyError as exc:
+            raise HTTPException(404, "unknown server") from exc
+        return profiles.public(pid)
+
     @app.put("/api/ui-state")
     def put_ui_state(request: Request, body: dict = Body(...)):
         s = sess(request)
@@ -583,6 +629,226 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         if not (values.get("depot-store") or s.settings.get("depot_store")):
             raise HTTPException(400, "Set the depot store folder first (Depot step)")
         return run_or_start(s, cmd, values, True, f"Download {len(body.ids)} {body.kind} bundle(s)")
+
+    @app.post("/api/downloads/batch")
+    def start_batch(body: BatchIn, request: Request):
+        """Several downloads in one go (e.g. install bundles + upgrade bundles + ESX + metadata) as ONE job:
+        steps run in order on the VM and stop at the first failure."""
+        s = sess(request)
+        if not body.items:
+            raise HTTPException(400, "choose at least one thing to download")
+        if not s.settings.get("depot_store"):
+            raise HTTPException(400, "Choose the download folder first")
+        built, ids, parts = [], [], []
+        for it in body.items:
+            if it.type in ("binaries", "artifacts"):
+                if not it.ids or not all(_ID.match(i) for i in it.ids):
+                    raise HTTPException(400, "select at least one valid bundle ID")
+                cmd, values = CATALOG[f"{it.type} download"], {"id": ",".join(it.ids)}
+                ids += it.ids
+                parts.append(f"{len(it.ids)} {'bundle' if it.type == 'binaries' else 'artifact'}"
+                             f"{'s' if len(it.ids) > 1 else ''}")
+            elif it.type == "esx":
+                cmd, values = CATALOG["esx download"], ({"force": True} if it.force else {})
+                parts.append("ESX patches")
+            else:
+                cmd, values = CATALOG["metadata download"], {}
+                parts.append("metadata")
+            built.append(build_command(cmd, inject(cmd, values, s), secret_dir="/pending"))
+        title = body.title or ("Download " + ", ".join(parts))
+        audit.info("host=%s user=%s batch=%s", s.host, s.username, " ; ".join(b.display for b in built))
+        jid = s.tool.start_job(built, title=title, key="download-batch", meta={"ids": ids})
+        return {"job_id": jid, "title": title, "steps": len(built)}
+
+    @app.get("/api/depot/inventory")
+    def depot_inventory(request: Request):
+        """What is already in the download folder: components (PROD/COMP/<name>) with files and sizes, the other
+        depot sections, and the bundle IDs of downloads that finished successfully."""
+        s = sess(request)
+        store = s.settings.get("depot_store")
+        if not store:
+            raise HTTPException(400, "Choose the download folder first")
+        r = s.remote.run(f"""s={q(store)}; [ -d "$s" ] || {{ echo MISSING; exit 0; }}
+echo "TOTAL=$(du -sk "$s" 2>/dev/null | cut -f1)"
+for d in PROD/metadata PROD/vsan/hcl umds-patch-store; do [ -d "$s/$d" ] && echo "SEC=$(du -sk "$s/$d" | cut -f1) $d"; done
+[ -d "$s/PROD/COMP" ] && cd "$s/PROD/COMP" && find . -mindepth 2 -type f -printf 'F=%s %P\n' 2>/dev/null | head -20000
+true""", timeout=300)
+        if r.out.strip() == "MISSING":
+            return {"exists": False, "store": store, "components": [], "sections": [], "downloaded_ids": [],
+                    "total_kb": 0}
+        comps: dict[str, dict] = {}
+        sections, total = [], 0
+        for line in r.out.splitlines():
+            if line.startswith("TOTAL="):
+                total = int(line[6:] or 0)
+            elif line.startswith("SEC="):
+                kb, path = line[4:].split(" ", 1)
+                sections.append({"path": path, "kb": int(kb)})
+            elif line.startswith("F="):
+                size, rel = line[2:].split(" ", 1)
+                name, _, fname = rel.partition("/")
+                c = comps.setdefault(name, {"name": name, "files": [], "bytes": 0})
+                c["files"].append(fname)
+                c["bytes"] += int(size)
+        done = set()
+        for j in s.tool.list_jobs(limit=100):
+            if j.get("state") == "succeeded":
+                done.update(j.get("ids") or [])
+        return {"exists": True, "store": store, "total_kb": total, "sections": sections,
+                "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done)}
+
+    # ---------------------------------------------------------- export / repo (air-gapped)
+    @app.post("/api/export/start")
+    def export_start(body: ExportIn, request: Request):
+        s = sess(request)
+        try:
+            script = render_export_script(body.source.strip(), body.dest.strip(), body.include_apache)
+        except RepoError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        s.settings["export"] = {"source": body.source.strip(), "dest": body.dest.strip(),
+                                "include_apache": body.include_apache}
+        save_settings(s)
+        audit.info("export host=%s src=%s dest=%s", s.host, body.source, body.dest)
+        jid = s.tool.start_script_job(script, title=f"Export {body.source.strip()} as zip", key="export",
+                                      meta={"zip": body.dest.strip()})
+        return {"job_id": jid}
+
+    def _sudo_mode(s: Session, pw: str | None) -> tuple[str, dict]:
+        if s.remote.run("sudo -n true 2>/dev/null && echo yes || echo no", timeout=20).out.strip() == "yes":
+            return "nopasswd", {}
+        pw = pw or s.sudo_password
+        if not pw:
+            raise HTTPException(400, "sudo needs a password - enter the sudo password for this server")
+        return "password", {"sudo-password": pw}
+
+    @app.post("/api/repo/start")
+    def repo_start(body: RepoIn, request: Request):
+        """Air-gapped repository: install Apache (offline from the export if needed), unpack the export into the
+        web folder and publish it as a VCF offline depot. Runs as a background job with sudo."""
+        s = sess(request)
+        cfg = RepoConfig(server_name=body.server_name.strip(), ip=body.ip.strip(), web_root=body.web_root.strip(),
+                         mode=body.mode, username=body.username.strip(), port=body.port,
+                         zip_path=(body.zip_path or "").strip() or None, custom_cert=bool(body.cert_pem and body.key_pem))
+        try:
+            cfg.validate()
+        except RepoError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if cfg.mode == "https-basic" and not body.basic_password:
+            raise HTTPException(400, "Choose a password for VCF to log in to the depot")
+        script = render_repo_script(cfg, secret_dir="$SECRETS")   # job secrets dir, removed when the job ends
+        if body.regenerate_cert:
+            script = script.replace("set -euo pipefail", "set -euo pipefail\nREGENERATE_CERT=1", 1)
+        if body.dry_run:
+            return {"script": script, "url": cfg.url}
+        mode, secrets = _sudo_mode(s, body.sudo_password)
+        if body.basic_password:
+            secrets["basic-auth-password"] = body.basic_password
+        if cfg.custom_cert:
+            secrets["server.crt"], secrets["server.key"] = body.cert_pem, body.key_pem
+        s.settings["repo"] = {"server_name": cfg.server_name, "ip": cfg.ip, "web_root": cfg.web_root, "mode": cfg.mode,
+                              "username": cfg.username, "port": cfg.port, "zip_path": cfg.zip_path, "url": cfg.url,
+                              "applied": False}
+        save_settings(s)
+        audit.info("repo-start host=%s url=%s zip=%s", s.host, cfg.url, cfg.zip_path)
+        jid = s.tool.start_script_job(script, title=f"Set up offline depot {cfg.url}", key="repo", secrets=secrets,
+                                      sudo=mode, meta={"url": cfg.url})
+        return {"job_id": jid, "url": cfg.url}
+
+    @app.get("/api/repo/result/{jid}")
+    def repo_result(jid: str, request: Request):
+        """Certificate + URL printed by a finished repo job (for the summary screen)."""
+        s = sess(request)
+        st = s.tool.job_status(jid)
+        size = st.get("log_size") or 0
+        out = s.tool.job_log(jid, max(0, size - 64 * 1024), 64 * 1024)["data"]
+        cert = None
+        if "-----CERT-----" in out:
+            cert = out.split("-----CERT-----", 1)[1].split("-----END-CERT-----", 1)[0].strip() or None
+        url = re.search(r"DEPOT_URL=(\S+)", out)
+        fp = re.search(r"CERT_SHA256=(\S+)", out)
+        check = re.search(r"answered HTTP (\d+) \(expected (\d+)\)", out)
+        if st["state"] == "succeeded" and (s.settings.get("repo") or {}).get("url") == (url.group(1) if url else None):
+            s.settings["repo"]["applied"] = True
+            save_settings(s)
+        return {"state": st["state"], "url": url.group(1) if url else None, "certificate_pem": cert,
+                "certificate_sha256": fp.group(1) if fp else None,
+                "check": {"got": check.group(1), "expected": check.group(2)} if check else None}
+
+    @app.put("/api/fs/upload-raw")
+    async def upload_raw(request: Request, dir: str, name: str):
+        """Stream a (possibly huge) file straight to the VM over SFTP - nothing is spooled in the pod."""
+        s = sess(request)
+        if not dir.startswith("/") or re.search(r"[\x00-\x1f]", dir) or not _FILENAME.match(name) or name in (".", ".."):
+            raise HTTPException(400, "bad folder or file name")
+        path = dir.rstrip("/") + "/" + name
+        import asyncio
+        import queue
+        import threading
+        chunks: queue.Queue = queue.Queue(maxsize=16)
+
+        class _Reader:
+            buf, eof = b"", False
+
+            def read(self, n: int) -> bytes:
+                while len(self.buf) < n and not self.eof:
+                    c = chunks.get()
+                    if c is None:
+                        self.eof = True
+                        break
+                    self.buf += c
+                out, self.buf = self.buf[:n], self.buf[n:]
+                return out
+
+        result: dict = {}
+        reader = _Reader()
+
+        def worker():
+            try:
+                result["bytes"] = s.remote.write_stream(path + ".part", reader, 0o644)
+            except Exception as exc:  # noqa: BLE001
+                result["error"] = str(exc)
+                while not reader.eof and chunks.get() is not None:   # drain so the producer never blocks
+                    pass
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        loop = asyncio.get_running_loop()
+        async for c in request.stream():
+            if c:
+                await loop.run_in_executor(None, chunks.put, c)
+        await loop.run_in_executor(None, chunks.put, None)
+        await loop.run_in_executor(None, t.join)
+        if "error" in result:
+            s.remote.run(f"rm -f {q(path + '.part')}", timeout=20)
+            raise HTTPException(400, f"upload failed: {result['error']}")
+        r = s.remote.run(f"mv -f {q(path + '.part')} {q(path)}", timeout=30)
+        if r.rc != 0:
+            raise HTTPException(400, r.output)
+        audit.info("upload host=%s path=%s bytes=%s", s.host, path, result["bytes"])
+        return {"path": path, "bytes": result["bytes"]}
+
+    @app.get("/api/fs/download")
+    def fs_download(request: Request, path: str):
+        """Stream an export zip from the VM to the browser (zip files only)."""
+        s = sess(request)
+        if not path.startswith("/") or not path.lower().endswith(".zip") or re.search(r"[\x00-\x1f]", path):
+            raise HTTPException(400, "only .zip exports can be downloaded")
+        size = s.remote.run(f"stat -c %s {q(path)}", timeout=20)
+        if size.rc != 0:
+            raise HTTPException(404, "file not found")
+
+        def gen():
+            off, step = 0, 4 * 1024 * 1024
+            while True:
+                b = s.remote.read_bytes(path, off, step)
+                if not b:
+                    break
+                off += len(b)
+                yield b
+        fname = path.rsplit("/", 1)[1]
+        return StreamingResponse(gen(), media_type="application/zip",
+                                 headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                                          "Content-Length": size.out.strip()})
 
     # ---------------------------------------------------------- jobs
     @app.get("/api/jobs")

@@ -301,3 +301,114 @@ def test_tool_logs_found_in_real_tool_layout(client):
     r = client.get("/api/tool/logs").json()
     assert "vdt.log" in r["files"] and r["name"] == "vdt.log"
     assert "Version: 9.1.2" in r["data"]
+
+
+# ------------------------------------------------------------------ v1.2: servers, batch, inventory, export, repo
+VC_ID = "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa"
+
+
+def ready_for_downloads(client, tmp_path):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    store = tmp_path / "html"
+    assert client.post("/api/depot/create", json={"path": str(store)}, headers=H).status_code == 200
+    return store
+
+
+def wait_job(client, jid, timeout=30):
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        st = client.get(f"/api/jobs/{jid}").json()
+        if st["state"] not in ("running", "starting"):
+            return st
+        _t.sleep(0.1)
+    raise AssertionError("job did not finish")
+
+
+def test_saved_servers_list_label_and_forget(client):
+    login(client)
+    pid = "ubuntu@10.0.0.5:22"
+    r = client.put(f"/api/profiles/{pid}/label", json={"label": "Online download VM"}, headers=H)
+    assert r.status_code == 200
+    servers = client.get("/api/profiles").json()["profiles"]
+    assert servers[0]["id"] == pid and servers[0]["label"] == "Online download VM"
+    assert client.put(f"/api/profiles/{pid}/label", json={"label": "x" * 200}, headers=H).status_code == 422
+    client.delete(f"/api/profiles/{pid}", headers=H)
+    assert client.get("/api/profiles").json()["profiles"] == []
+
+
+def test_batch_download_several_kinds_in_one_job(client, tmp_path):
+    store = ready_for_downloads(client, tmp_path)
+    r = client.post("/api/downloads/batch", json={"items": [
+        {"type": "binaries", "ids": [VC_ID]}, {"type": "metadata"}]}, headers=H)
+    assert r.status_code == 200, r.text
+    st = wait_job(client, r.json()["job_id"])
+    log = client.get(f"/api/jobs/{r.json()['job_id']}/log").json()["data"]
+    assert st["state"] == "succeeded", log
+    assert "Step 1 of 2" in log and "Step 2 of 2" in log and "GOOD-CODE" not in log
+    assert (store / "PROD" / "metadata" / "productVersionCatalog.json").exists()
+
+
+def test_batch_rejects_empty_or_bad_items(client, tmp_path):
+    ready_for_downloads(client, tmp_path)
+    assert client.post("/api/downloads/batch", json={"items": []}, headers=H).status_code == 400
+    assert client.post("/api/downloads/batch", json={"items": [{"type": "binaries", "ids": ["a;rm -rf /"]}]},
+                       headers=H).status_code == 400
+    assert client.post("/api/downloads/batch", json={"items": [{"type": "nope"}]}, headers=H).status_code == 422
+
+
+def test_inventory_shows_what_is_already_downloaded(client, tmp_path):
+    ready_for_downloads(client, tmp_path)
+    jid = client.post("/api/downloads/batch", json={"items": [{"type": "binaries", "ids": [VC_ID]}]},
+                      headers=H).json()["job_id"]
+    assert wait_job(client, jid)["state"] == "succeeded"
+    inv = client.get("/api/depot/inventory").json()
+    assert inv["exists"] is True
+    vc = next(c for c in inv["components"] if c["name"] == "VCENTER")
+    assert "VMware-VCSA-all-9.1.2.0100-26005978.iso" in vc["files"]
+    assert VC_ID in inv["downloaded_ids"]
+    assert inv["total_kb"] >= 0
+
+
+def test_export_job_and_browser_download_of_the_zip(client, tmp_path):
+    store = ready_for_downloads(client, tmp_path)
+    (store / "PROD" / "COMP" / "X").mkdir(parents=True)
+    (store / "PROD" / "COMP" / "X" / "a.bin").write_bytes(b"abc" * 1000)
+    out = tmp_path / "exports" / "depot.zip"
+    r = client.post("/api/export/start", json={"source": str(store), "dest": str(out), "include_apache": False},
+                    headers=H)
+    assert r.status_code == 200, r.text
+    assert wait_job(client, r.json()["job_id"])["state"] == "succeeded"
+    d = client.get("/api/fs/download", params={"path": str(out)})
+    assert d.status_code == 200 and d.content[:2] == b"PK"
+    assert "attachment" in d.headers["content-disposition"]
+    assert client.get("/api/fs/download", params={"path": str(store / "PROD/COMP/X/a.bin")}).status_code == 400
+
+
+def test_streamed_upload_of_an_export(client, tmp_path):
+    login(client)
+    dest = tmp_path / "incoming"
+    dest.mkdir()
+    r = client.put("/api/fs/upload-raw", params={"dir": str(dest), "name": "depot.zip"}, content=b"PK" + b"0" * 5000,
+                   headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["path"] == str(dest / "depot.zip") and r.json()["bytes"] == 5002
+    assert (dest / "depot.zip").stat().st_size == 5002
+    assert client.put("/api/fs/upload-raw", params={"dir": str(dest), "name": "../x.zip"}, content=b"x",
+                      headers=H).status_code == 400
+
+
+def test_repo_dry_run_renders_the_apache_setup(client, tmp_path):
+    login(client)
+    body = {"server_name": "depot.lab.local", "ip": "10.0.0.9", "web_root": "/var/www/html", "mode": "https-basic",
+            "username": "vcfdepot", "basic_password": "pw1", "zip_path": "/data/depot.zip", "dry_run": True}
+    r = client.post("/api/repo/start", json=body, headers=H)
+    assert r.status_code == 200, r.text
+    assert "a2ensite vcf-depot" in r.json()["script"] and r.json()["url"] == "https://depot.lab.local"
+    assert "pw1" not in r.json()["script"]
+    body.update(basic_password=None)
+    assert client.post("/api/repo/start", json=body, headers=H).status_code == 400
+    body.update(basic_password="pw1", web_root="/etc")
+    assert client.post("/api/repo/start", json=body, headers=H).status_code == 400

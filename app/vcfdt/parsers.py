@@ -136,6 +136,27 @@ def parse_table(text: str) -> dict:
             rows.append(dict(zip(header, cells)))
         return {"columns": header, "rows": rows}
 
+    # Borderless pipe table (vcf-download-tool 9.1.2):  "ID | Component | ... | Type" with "-----" rulers
+    # and a trailing "N elements" line. Header = first line with >=1 " | " that is followed by a ruler.
+    for i, l in enumerate(lines):
+        if " | " not in l or i + 1 >= len(lines) or not re.fullmatch(r"\s*-{3,}\s*", lines[i + 1]):
+            continue
+        header = [c.strip() for c in l.split("|")]
+        if not all(header):
+            continue
+        rows = []
+        for body in lines[i + 2:]:
+            if re.fullmatch(r"\s*-{3,}\s*", body) or not body.strip():
+                if rows:
+                    break
+                continue
+            if "|" not in body:
+                break
+            cells = [c.strip() for c in body.split("|")]
+            cells += [""] * (len(header) - len(cells))
+            rows.append(dict(zip(header, cells[:len(header)])))
+        return {"columns": header, "rows": rows}
+
     # Column aligned with a dashed underline row
     for i in range(1, len(lines)):
         dash = lines[i]
