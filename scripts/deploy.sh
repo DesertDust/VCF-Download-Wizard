@@ -61,11 +61,20 @@ if [ "$MIGRATE" = 1 ]; then
   if $K -n "$OLD_NS" get deploy vcf-download-wizzard >/dev/null 2>&1 \
      && [ -z "$($K -n "$NS" exec deploy/vcf-download-wizard -- sh -c 'ls -A /data' 2>/dev/null)" ]; then
     log "Migrating saved servers and settings from $OLD_NS"
-    $K -n "$OLD_NS" exec deploy/vcf-download-wizzard -- tar -C /data -cf - . \
+    # copy the entries, not "." - /data itself belongs to root and its mode/mtime cannot be set by the app user
+    $K -n "$OLD_NS" exec deploy/vcf-download-wizzard -- sh -c 'cd /data && tar -cf - $(ls -A)' \
       | $K -n "$NS" exec -i deploy/vcf-download-wizard -- tar -C /data --no-same-owner -xf -
     $K -n "$NS" rollout restart deploy/vcf-download-wizard
     $K -n "$NS" rollout status deploy/vcf-download-wizard --timeout=240s
   fi
+  SUMS='cd /data && find . -type f -exec sha256sum {} + | sort -k2'
+  if $K -n "$OLD_NS" get deploy vcf-download-wizzard >/dev/null 2>&1 \
+     && [ "$($K -n "$OLD_NS" exec deploy/vcf-download-wizzard -- sh -c "$SUMS")" != "$($K -n "$NS" exec deploy/vcf-download-wizard -- sh -c "$SUMS")" ]; then
+    log "WARNING: data in $NS differs from $OLD_NS - keeping $OLD_NS; compare and delete it by hand"
+    MIGRATE=0
+  fi
+fi
+if [ "$MIGRATE" = 1 ]; then
   log "Removing the old namespace $OLD_NS"
   $K delete namespace "$OLD_NS" --wait=false
   $K -n ingress delete secret vcf-download-wizzard-tls --ignore-not-found
