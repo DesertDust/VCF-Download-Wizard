@@ -37,12 +37,24 @@ $K -n "$NS" create secret tls vcf-download-wizzard-tls --cert=deploy/tls/tls.crt
 $K kustomize deploy/k8s | sed "s#$IMG:latest#$IMG:$TAG#g; s#vcf-wizzard.local#$HOST#g" | $K apply -f -
 $K -n "$NS" rollout status deploy/vcf-download-wizzard --timeout=240s
 
+# Requests to https://<ip>/ carry no SNI: serve our certificate as the controller default instead of the
+# ingress "fake certificate".
+CTRL=$($K -n ingress get ds -o name | head -1)
+if [ -n "$CTRL" ] && ! $K -n ingress get "$CTRL" -o jsonpath='{.spec.template.spec.containers[0].args}' \
+     | grep -q "default-ssl-certificate=$NS/vcf-download-wizzard-tls"; then
+  log "Setting $NS/vcf-download-wizzard-tls as default ingress certificate"
+  $K -n ingress patch "$CTRL" --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/args/-\",\"value\":\"--default-ssl-certificate=$NS/vcf-download-wizzard-tls\"}]"
+  $K -n ingress rollout status "$CTRL" --timeout=180s
+fi
+
 if ! grep -qE "[[:space:]]$HOST([[:space:]]|$)" /etc/hosts; then
   log "Adding $HOST -> $NODE_IP to /etc/hosts"
   echo "$NODE_IP $HOST" | sudo tee -a /etc/hosts >/dev/null
 fi
 
 log "Smoke test"
+for i in $(seq 1 30); do curl -fsSk "https://$NODE_IP/api/health" >/dev/null 2>&1 && break; sleep 2; done
+curl -fsSk "https://$NODE_IP/api/health" && echo
 curl -fsSk --resolve "$HOST:443:$NODE_IP" "https://$HOST/api/health" && echo
-log "VCF Download Wizzard is live: https://$HOST  (also https://$NODE_IP with Host header / add DNS)"
+log "VCF Download Wizzard is live: https://$NODE_IP  and  https://$HOST"
 log "Certificate SHA-256: $(openssl x509 -in deploy/tls/tls.crt -noout -fingerprint -sha256 | cut -d= -f2)"
