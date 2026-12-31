@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0 — 2026-12-31
+- Start screen with three tasks: **Download VCF binaries**, **Export as a zip**, **Set up an offline repository**.
+- Server picker: saved servers (with optional names), switch server, forget server.
+- Fixed: vcf-download-tool 9.1.2 prints borderless `ID | Component | …` tables; they were not recognised, so the
+  wizard showed "nothing available". The test tool now prints the exact 9.1.2 format.
+- Choose downloads: tick several kinds at once (installation + upgrade + artifacts + ESX + metadata); everything
+  runs as one job, step by step. "Already downloaded" inventory; items you have are marked and unticked.
+- Export: packs a folder (default /var/www/html) into one zip (zip64, stored, progress) with an optional bundle of
+  Apache packages for an offline install; download the zip in the browser or copy it with scp.
+- Offline repository: zip on the server / upload (streamed, no size limit in the pod) / existing folder;
+  installs Apache (offline from the bundle, else apt/dnf), unpacks safely (zip-slip check, disk-space check),
+  HTTPS + basic auth on PROD/COMP and PROD/metadata, 80→443 redirect, self-test, certificate download.
+  Detects ports held by Kubernetes ingress (hostPort) and refuses to run on a broken dpkg state.
+- Clean light theme.
+- Fixed: fast jobs were sometimes reported as "lost" (status race).
+
 ## 1.1.0 — 2026-12-31
 - New UI: a simple 7-step wizard (stepper, one main action per step, Back/Continue, resume where you left off,
   mobile layout). Expert screens moved into one *Expert tools* menu.

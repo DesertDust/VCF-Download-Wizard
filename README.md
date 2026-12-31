@@ -15,18 +15,18 @@ HTTPS offline depot for VCF.
 
 ## Features
 
-A guided wizard: one task per screen, a stepper at the top, and one main button per step. Returning
-users only type their VM password. Everything else is remembered on the server.
+Start by picking a task, then a server (saved servers are remembered, with optional names):
 
-| Step | What you do | What the wizard does for you |
+| Task | Where | Steps |
 |---|---|---|
-| 1. Connect | VM address, user, password (or SSH key) | Checks and remembers the host-key fingerprint. Next time: *"Welcome back"* plus password only. The password is never stored. |
-| 2. Download tool | Pick the folder **or the `.tar.gz`** on the VM, or upload it, or follow the Broadcom download link | Extracts archives next to themselves, detects the version, and answers the one-time **CEIP** question up front (default *No*) so the tool never stops at a prompt. |
-| 3. Broadcom access | Click **Register this ID on Broadcom ↗**, paste the activation code | Reads the existing **Software Depot ID** (generates one only if none exists, and **never regenerates**, which would invalidate your code), checks the code with Broadcom, and remembers it encrypted (opt-out). |
-| 4. Download folder | Pick the folder | Creates it (sudo if needed), shows free space, warns under 200 GB. Proxy and proxy CA are under *"My VM needs a proxy"*. |
-| 5. Choose downloads | Install / Upgrade / ESX / Artifacts / Metadata, plus VCF or VVF and a version | Loads versions from Broadcom, lists bundles with everything preselected, and shows the total size. |
-| 6. Progress | Nothing to type | Progress bar, current activity, elapsed time, cancel. Jobs run **detached on the VM**, so you can close the browser. Failures come with plain-language hints. |
-| 7. Share as depot (optional) | Name, login mode, password | Installs **nginx** as the VCF offline depot (HTTPS + basic auth / HTTPS / HTTP) and tells you what to enter in VCF Installer / VCF Operations / SDDC Manager. |
+| **Download VCF binaries** | server with internet | Download tool → Broadcom access → Download folder (default `/var/www/html`) → Choose downloads (tick several kinds; already-downloaded items are marked) → Progress |
+| **Export as a zip** | server with the downloads | Folder + zip path (+ Apache packages for an offline install) → Progress → download link / scp hint |
+| **Set up an offline repository** | air-gapped server | Depot files (zip on the server, upload, or an existing folder) → Web server (name, IP, login mode) → Publish (installs Apache offline, unpacks, HTTPS + basic auth, self-test, certificate) |
+
+Air-gapped flow: **Download → Export as a zip → carry the zip in → Set up an offline repository.**
+
+Everything long runs as a detached job on the server with live progress; you can close the browser.
+Returning users only type their server password; everything else is remembered on the wizard's server.
 
 **Expert tools** menu: download history, a form for **every** `vcf-download-tool` command and option,
 live `--help` forms built from the tool on your VM, and the tool's log files (`log/vdt.log`).
