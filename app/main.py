@@ -29,6 +29,7 @@ from .remote import RemoteError, SSHRemote, scan_host_key
 from .sessions import Session, SessionStore
 from .tool import ToolError, ToolService
 from .vcfdt.builder import BuildError, build_command, build_raw
+from .vcfdt import solutions
 from .vcfdt.catalog import CATALOG, catalog_dict
 from .vcfdt.parsers import explain, strip_ansi
 
@@ -648,6 +649,11 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
     @app.get("/api/catalog")
     def catalog():
         return catalog_dict()
+
+    @app.get("/api/solutions")
+    def solutions_list():
+        """Licensable solutions (VCF/VVF platform, VKS, VKR, PAIS, DSM, AVI...) and which components belong to each."""
+        return {"solutions": solutions.catalog()}
 
     @app.post("/api/run")
     def run(body: RunIn, request: Request):

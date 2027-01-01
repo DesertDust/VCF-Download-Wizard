@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 — 2027-01-01
+- **Solutions you are licensed for**: pick what to download by licence — VCF/VVF platform, Logs/Networks/HCX,
+  VCF Automation & services, VKS, VKR, PAIS, DSM, AVI (Avi Load Balancer, `NSX_ALB`), Live Recovery. Only packages of
+  the ticked solutions are listed, counted in the size estimate and downloaded; each list says how many were hidden.
+  Every solution shows its package count, how many are downloaded and how many were Licensing Missing last time.
+  Quick picks: "VCF licence", "Everything", "Skip Licensing Missing". The choice is remembered.
+- New "Solution" column in the download lists. Unknown components go to "Other" so nothing disappears silently.
+- Hints when a picked solution lives only in Workload artifacts, or when AVI is hidden by "only what the VCF
+  Installer needs".
+
 ## 1.3.3 — 2027-01-01
 - Packages that did download in a job that failed overall (e.g. all VKRs next to refused DSM/Supervisor services)
   now show as **✓ Downloaded** in Choose downloads instead of being offered again.

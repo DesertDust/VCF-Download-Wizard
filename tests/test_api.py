@@ -602,3 +602,10 @@ def test_packages_downloaded_by_a_failed_job_count_as_downloaded(client, tmp_pat
     assert st["licensing_only"] is True
     inv = client.get("/api/depot/inventory").json()
     assert nolic in inv["unlicensed_ids"] and nolic not in inv["downloaded_ids"]
+
+
+def test_solutions_catalog(client):
+    sols = client.get("/api/solutions").json()["solutions"]
+    keys = [s["key"] for s in sols]
+    assert {"core", "vks", "vkr", "pais", "dsm", "avi", "other"} <= set(keys)
+    assert "NSX_ALB" in next(s for s in sols if s["key"] == "avi")["components"]

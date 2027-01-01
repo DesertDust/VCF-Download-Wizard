@@ -134,6 +134,9 @@ input[type=checkbox], input[type=radio] { width: auto; min-height: 0; accent-col
 .choice b { display: block; font-size: 15px; }
 .choice span { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
 .choice:hover { border-color: var(--primary-2); }
+.choice .solcount { color: var(--text); margin-top: 6px; }
+.choice .solcount .badge { display: inline-block; margin-top: 0; }
+.choices.sol { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .choice.on { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 1px var(--primary) inset; }
 
 /* task cards on the start screen */

@@ -645,6 +645,19 @@ function isDownloaded(row, inv) {
   const build = ((row._version || "").match(/(\d{6,})$/) || [])[1];
   return !!(comp && build && comp.files.some(f => f.includes(build)));
 }
+// licensable solutions (server: app/vcfdt/solutions.py)
+const BASE_SOLUTIONS = ["core", "ops", "automation", "vks", "vkr", "other"];   // what a VCF licence includes
+async function loadSolutions() {
+  if (!state.solutions) { try { state.solutions = (await api("GET", "/api/solutions")).solutions; } catch (_) { state.solutions = []; } }
+  return state.solutions;
+}
+function solutionOf(component) {
+  const c = String(component || "").trim().toUpperCase(); const sols = state.solutions || [];
+  const exact = sols.find(s => s.components.includes(c)); if (exact) return exact.key;
+  let best = "other", len = 0;
+  sols.forEach(s => s.prefixes.forEach(p => { if (c.startsWith(p) && p.length > len) { best = s.key; len = p.length; } }));
+  return best;
+}
 function isUnlicensed(id, inv) { return !!(inv && inv.unlicensed_ids && inv.unlicensed_ids.includes(id)); }
 function inventoryCard(inv) {
   if (!inv || !inv.exists) return card(h("div", { class: "card-title" }, "Already downloaded"), h("p", { class: "muted" }, "Nothing yet — the download folder is empty."));
@@ -661,7 +674,9 @@ async function viewChoose() {
   const m = page("choose", "What do you want to download?",
     "Tick everything you need — the wizard downloads it all in one go. Items you already have are marked and skipped.");
   const saved = state.ui.downloads2 || {};
-  const sel = { kinds: saved.kinds || ["install"], sku: saved.sku || "VCF", version: saved.version || "", auto: saved.auto !== false, esxForce: false };
+  const sel = { kinds: saved.kinds || ["install"], sku: saved.sku || "VCF", version: saved.version || "", auto: saved.auto !== false, esxForce: false,
+    solutions: saved.solutions || BASE_SOLUTIONS.slice() };
+  const inSol = (x) => sel.solutions.includes(x._sol);
   const invBox = h("div"); m.append(invBox);
   loadInventory().then(inv => clear(invBox).append(inventoryCard(inv)));
   const verSel = h("select", { "aria-label": "Version" }, h("option", { value: "" }, "Loading versions from Broadcom…"));
@@ -683,7 +698,7 @@ async function viewChoose() {
   const showBtn = h("button", { class: "btn" }, "Show what's available");
   const dlBtn = h("button", { class: "btn big", disabled: true }, "Download");
   const needsList = () => sel.kinds.some(k => KINDS.find(x => x.value === k).list);
-  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked } }); }
+  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked, solutions: sel.solutions } }); }
   function refreshShape() {
     autoRow.hidden = !sel.kinds.includes("install");
     productRow.hidden = showBtn.hidden = !needsList();
@@ -704,7 +719,7 @@ async function viewChoose() {
       if (!kd.list) { unknown.push(kd.title); continue; }
       const r = results[k];
       if (!r) { ready = false; continue; }
-      const picked = r.rows.filter(x => r.selected.has(x._id));
+      const picked = r.rows.filter(x => inSol(x) && r.selected.has(x._id));
       let kgb = 0, dup = 0;
       picked.forEach(x => { if (!counted.has(x._id)) { counted.add(x._id); kgb += sizeToGB(x._size); } else dup++; });
       gb += kgb;
@@ -713,7 +728,7 @@ async function viewChoose() {
     const skipped = new Map();      // already in the folder and not ticked anywhere (counted once)
     for (const k of sel.kinds) {
       const r = results[k]; if (!r || !r.rows) continue;
-      r.rows.filter(x => x._have && !counted.has(x._id)).forEach(x => skipped.set(x._id, sizeToGB(x._size)));
+      r.rows.filter(x => inSol(x) && x._have && !counted.has(x._id)).forEach(x => skipped.set(x._id, sizeToGB(x._size)));
     }
     skippedN = skipped.size; skippedGb = [...skipped.values()].reduce((a, b) => a + b, 0);
     return { rows, gb, ready, unknown, skippedN, skippedGb, any: rows.length + unknown.length > 0 };
@@ -756,20 +771,27 @@ async function viewChoose() {
       if (!kd.list || !r) continue;
       if (r.error) { lists.append(h("h3", {}, kd.title), hintBox(r.error.hint, r.error.output)); continue; }
       if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for this version and product.")); continue; }
-      const have = r.rows.filter(x => x._have).length;
-      const nolic = r.rows.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).length;
-      lists.append(h("h3", {}, `${kd.title} — ${r.rows.length} available` + (have ? `, ${have} already downloaded` : "") + (nolic ? `, ${nolic} Licensing Missing` : "")),
-        renderTable(r.table, { selectable: true, idCol: r.idKey, preselect: [...r.selected],
+      const mine = r.rows.filter(inSol);
+      const hidden = r.rows.length - mine.length;
+      const hiddenNote = hidden ? h("span", { class: "muted small-text" }, ` (${hidden} more in solutions you did not pick)`) : null;
+      if (!mine.length) { lists.append(h("h3", {}, kd.title, hiddenNote), alertBox("info", "Nothing here for the solutions you picked.")); continue; }
+      const have = mine.filter(x => x._have).length;
+      const nolic = mine.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).length;
+      const keep = new Set(mine.map(x => x._id));
+      const table = { ...r.table, rows: r.table.rows.filter(row => keep.has(row[r.idKey])) };
+      lists.append(h("h3", {}, `${kd.title} — ${mine.length} available` + (have ? `, ${have} already downloaded` : "") + (nolic ? `, ${nolic} Licensing Missing` : ""), hiddenNote),
+        renderTable(table, { selectable: true, idCol: r.idKey, preselect: [...r.selected].filter(i => keep.has(i)),
           rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : (isUnlicensed(row[r.idKey], state.inventory) ? "nolicense" : ""),
           extraCol: { title: "", cell: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? h("span", { class: "badge have" }, "✓ Downloaded")
             : isUnlicensed(row[r.idKey], state.inventory) ? h("span", { class: "badge nolicense", title: "Broadcom refused this package to your activation code on the last try" }, "Licensing Missing") : "" },
-          onSelect: (ids) => { r.selected = new Set(ids); updateSummary(); } }));
+          onSelect: (ids) => { r.selected = new Set([...[...r.selected].filter(i => !keep.has(i)), ...ids]); updateSummary(); } }));
     }
+    drawSolutionCounts();
   }
   showBtn.addEventListener("click", () => quiet(busy(showBtn, async () => {
     persist();
     const version = verTxt.hidden ? verSel.value : verTxt.value.trim();
-    await loadInventory(); clear(invBox).append(inventoryCard(state.inventory));
+    await Promise.all([loadInventory(), loadSolutions()]); clear(invBox).append(inventoryCard(state.inventory));
     for (const k of sel.kinds) {
       const kd = KINDS.find(x => x.value === k);
       if (!kd.list) continue;
@@ -783,7 +805,10 @@ async function viewChoose() {
       const compKey = t.columns.find(c => /^component$/i.test(c)) || t.columns.find(c => /component|name/i.test(c));
       const verKey = t.columns.find(c => /^version$/i.test(c));
       const sizeKey = t.columns.find(c => /size/i.test(c));
-      const rows = t.rows.map(x => ({ _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "" }));
+      const solName = (k2) => ((state.solutions || []).find(s => s.key === k2) || {}).short || k2;
+      if (!t.columns.includes("Solution")) { t.columns = t.columns.slice(); t.columns.splice(Math.max(0, t.columns.indexOf(compKey)), 0, "Solution"); }
+      t.rows.forEach(x => { x.Solution = solName(solutionOf(x[compKey])); });
+      const rows = t.rows.map(x => ({ _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "", _sol: solutionOf(x[compKey]) }));
       rows.forEach(x => { x._have = isDownloaded(x, state.inventory); });
       // not preselected: already downloaded, or refused last time for lack of licence (tick to try again)
       results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory)).map(x => x._id)) };
@@ -795,7 +820,7 @@ async function viewChoose() {
     const items = [];
     for (const k of sel.kinds) {
       const kd = KINDS.find(x => x.value === k);
-      if (kd.list) { const r = results[k]; const ids = r.rows.filter(x => r.selected.has(x._id)).map(x => x._id); if (ids.length) items.push({ type: kd.list, ids }); }
+      if (kd.list) { const r = results[k]; const ids = r.rows.filter(x => inSol(x) && r.selected.has(x._id)).map(x => x._id); if (ids.length) items.push({ type: kd.list, ids }); }
       else if (k === "esx") items.push({ type: "esx", force: esxForce.checked });
       else items.push({ type: "metadata" });
     }
@@ -814,14 +839,70 @@ async function viewChoose() {
   const esxForce = h("input", { type: "checkbox" });
   const esxOpts = more("ESX options", h("label", { class: "check" }, esxForce, h("span", {}, "Start ESX from scratch (delete existing ESX content in the download folder first)")),
     h("p", { class: "muted small-text" }, "To skip ESX platforms you don't use (6.7, DPU, Arm), use Expert tools → All tool commands → esx configuration."));
+  // ---- solutions (by licence)
+  const solBox = h("div"); const solHint = h("div"); const solCounts = {};
+  function drawSolutionCounts() {
+    for (const [key, el] of Object.entries(solCounts)) {
+      const rows = Object.values(results).flatMap(r => r.rows || []).filter(x => x._sol === key);
+      const ids = new Set(rows.map(x => x._id));
+      const nolic = rows.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).map(x => x._id);
+      const have = rows.filter(x => x._have).map(x => x._id);
+      clear(el);
+      if (!Object.keys(results).length) continue;
+      el.append(ids.size ? `${ids.size} package${ids.size === 1 ? "" : "s"}` + (new Set(have).size ? ` · ${new Set(have).size} downloaded` : "") : "nothing in these lists",
+        new Set(nolic).size ? h("span", { class: "badge nolicense", style: "margin-left:6px" }, `${new Set(nolic).size} Licensing Missing`) : null);
+    }
+    clear(solHint);
+    const chosen = (state.solutions || []).filter(s => sel.solutions.includes(s.key));
+    const needArt = chosen.filter(s => s.kinds.length === 1 && s.kinds[0] === "artifacts");
+    if (needArt.length && !sel.kinds.includes("artifacts")) {
+      const add = h("button", { class: "btn small" }, "Add workload artifacts");
+      add.addEventListener("click", () => { sel.kinds = [...sel.kinds, "artifacts"]; persist(); redrawKinds(); refreshShape(); });
+      solHint.append(alertBox("info", `${needArt.map(s => s.short).join(", ")} ${needArt.length === 1 ? "is" : "are"} only in “Workload artifacts”. `, add));
+    }
+    if (sel.solutions.includes("avi") && sel.kinds.includes("install") && autoCb.checked)
+      solHint.append(alertBox("info", "Avi Load Balancer is not listed with “only what the VCF Installer needs”. Untick that option to see it."));
+  }
+  function drawSolutions() {
+    clear(solBox);
+    const wrap = h("div", { class: "choices sol" });
+    (state.solutions || []).forEach(s => {
+      const inp = h("input", { type: "checkbox", checked: sel.solutions.includes(s.key) });
+      const cnt = h("span", { class: "solcount small-text" }); solCounts[s.key] = cnt;
+      const c = h("label", { class: "choice" + (inp.checked ? " on" : "") }, inp, h("b", {}, s.title), h("span", {}, s.text), cnt);
+      inp.addEventListener("change", () => {
+        sel.solutions = inp.checked ? [...new Set([...sel.solutions, s.key])] : sel.solutions.filter(x => x !== s.key);
+        c.classList.toggle("on", inp.checked); persist(); drawLists(); updateSummary();
+      });
+      wrap.append(c);
+    });
+    const quick = (label, keys) => { const b = h("button", { class: "btn small ghost" }, label);
+      b.addEventListener("click", () => { sel.solutions = keys(); persist(); drawSolutions(); drawLists(); updateSummary(); }); return b; };
+    solBox.append(h("div", { class: "row" }, quick("VCF licence", () => BASE_SOLUTIONS.slice()),
+      quick("Everything", () => (state.solutions || []).map(s => s.key)),
+      quick("Skip Licensing Missing", () => sel.solutions.filter(key => {
+        const rows = Object.values(results).flatMap(r => r.rows || []).filter(x => x._sol === key && !x._have);
+        return !rows.length || rows.some(x => !isUnlicensed(x._id, state.inventory));
+      }))), wrap, solHint);
+    drawSolutionCounts();
+  }
+  loadSolutions().then(drawSolutions);
+  autoCb.addEventListener("change", () => { persist(); drawSolutionCounts(); });
+  const kindsBox = h("div");
+  function redrawKinds() {
+    clear(kindsBox).append(choiceCards("kinds", KINDS, sel.kinds, (v) => { sel.kinds = v; persist(); refreshShape(); esxOpts.hidden = !v.includes("esx"); drawSolutionCounts(); }, { multi: true }));
+    esxOpts.hidden = !sel.kinds.includes("esx");
+  }
   m.append(
     card(h("h2", {}, "1. Tick what you need"),
-      choiceCards("kinds", KINDS, sel.kinds, (v) => { sel.kinds = v; persist(); refreshShape(); esxOpts.hidden = !v.includes("esx"); }, { multi: true }),
-      esxOpts),
-    card(h("h2", {}, "2. Product and version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
+      kindsBox, esxOpts),
+    card(h("h2", {}, "2. Solutions you are licensed for"),
+      h("p", { class: "muted" }, "Only packages of the ticked solutions are listed and downloaded. Packages Broadcom refused last time are marked Licensing Missing."),
+      solBox),
+    card(h("h2", {}, "3. Product and version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
       h("p", { class: "muted small-text", hidden: needsList() || null }, "ESX patches and metadata don't need a version.")),
     lists, summary, footer({ back: "folder", primary: dlBtn }));
-  esxOpts.hidden = !sel.kinds.includes("esx");
+  redrawKinds();
   refreshShape();
 }
 
