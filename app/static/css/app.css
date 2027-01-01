@@ -324,3 +324,20 @@ table.sizes tr.skip td { color: var(--muted); }
 .err-text { color: var(--err); }
 .xfer { margin: 6px 0 2px; font-size: 14px; }
 .choice > .badge { display: inline-block; margin-top: 6px; }
+
+/* multi-select dropdown (versions) */
+details.mdrop { position: relative; display: inline-block; min-width: 260px; max-width: 100%; }
+details.mdrop > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: inherit; }
+details.mdrop > summary::-webkit-details-marker { display: none; }
+details.mdrop > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+details.mdrop[open] > summary { border-color: var(--primary); }
+details.mdrop .mdrop-caret { color: var(--muted); }
+details.mdrop .mdrop-panel { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+details.mdrop .mdrop-tools { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid var(--line); }
+details.mdrop .mdrop-list { max-height: 300px; overflow-y: auto; padding: 4px 0; }
+details.mdrop .mdrop-opt { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+details.mdrop .mdrop-opt:hover { background: rgba(0,0,0,.04); }
+details.mdrop .mdrop-opt.on { font-weight: 600; }
+details.mdrop .mdrop-opt .badge { margin-left: auto; }

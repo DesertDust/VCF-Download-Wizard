@@ -75,6 +75,59 @@ function field(label, input, hint) {
   return h("div", { class: "field" }, h("label", {}, label), input, hint ? h("div", { class: "hint" }, hint) : null);
 }
 function card(...kids) { return h("div", { class: "card" }, ...kids); }
+// version strings newest first: 9.1.10.0 > 9.1.2.0 > 9.1.2 > 9.0.1.0
+function cmpVersionDesc(a, b) {
+  const pa = String(a).split(/[.\-+]/), pb = String(b).split(/[.\-+]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i], y = pb[i];
+    if (x === undefined) return 1;
+    if (y === undefined) return -1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    const d = nx && ny ? (+y) - (+x) : String(y).localeCompare(String(x));
+    if (d) return d;
+  }
+  return 0;
+}
+const sortVersions = (xs) => [...new Set(xs)].sort(cmpVersionDesc);
+// Dropdown with checkboxes. options: [{value, label?, note?}] (shown in the given order).
+// Returns the element; el.value() -> selected values in option order, el.setOptions(opts, selected).
+function multiDropdown({ options = [], selected = [], placeholder = "Pick…", label = "", onChange = () => {}, quick = [] }) {
+  let opts = options; let sel = new Set(selected);
+  const summaryText = h("span", { class: "mdrop-text" });
+  const summary = h("summary", { "aria-label": label }, summaryText, h("span", { class: "mdrop-caret" }, "▾"));
+  const list = h("div", { class: "mdrop-list", role: "listbox", "aria-multiselectable": "true" });
+  const tools = h("div", { class: "mdrop-tools" });
+  const el = h("details", { class: "mdrop" }, summary, h("div", { class: "mdrop-panel" }, tools, list));
+  const ordered = () => opts.map(o => o.value).filter(v => sel.has(v));
+  function text() {
+    const v = ordered();
+    summaryText.textContent = !opts.length ? placeholder : !v.length ? placeholder
+      : v.length <= 3 ? v.join(", ") : `${v.slice(0, 2).join(", ")} +${v.length - 2} more`;
+    summaryText.classList.toggle("muted", !v.length);
+  }
+  function draw() {
+    clear(list);
+    opts.forEach(o => {
+      const cb = h("input", { type: "checkbox", value: o.value, checked: sel.has(o.value) });
+      cb.addEventListener("change", () => { cb.checked ? sel.add(o.value) : sel.delete(o.value); text(); onChange(ordered()); });
+      list.append(h("label", { class: "mdrop-opt" + (sel.has(o.value) ? " on" : "") }, cb, h("span", {}, o.label || o.value), o.note ? h("span", { class: "badge muted-badge" }, o.note) : null));
+    });
+    list.querySelectorAll("input").forEach(cb => cb.addEventListener("change", () => cb.parentElement.classList.toggle("on", cb.checked)));
+    text();
+  }
+  clear(tools);
+  [...quick, { label: "None", pick: () => [] }].forEach(q => {
+    const b = h("button", { type: "button", class: "btn small ghost" }, q.label);
+    b.addEventListener("click", (e) => { e.preventDefault(); sel = new Set(q.pick(opts.map(o => o.value))); draw(); onChange(ordered()); });
+    tools.append(b);
+  });
+  document.addEventListener("click", (e) => { if (el.open && !el.contains(e.target)) el.open = false; });
+  el.addEventListener("keydown", (e) => { if (e.key === "Escape") { el.open = false; summary.focus(); } });
+  el.value = () => ordered();
+  el.setOptions = (o, s) => { opts = o; if (s) sel = new Set(s); sel = new Set([...sel].filter(v => opts.some(x => x.value === v))); draw(); };
+  draw();
+  return el;
+}
 function alertBox(kind, ...kids) { return h("div", { class: "alert " + kind }, ...kids); }
 function hintBox(hint, output) {
   return alertBox("err", h("b", { class: "t" }, hint ? hint.title : "Something went wrong"),
@@ -631,7 +684,7 @@ async function loadReleases() {
     const t = r.table || { columns: [], rows: [] };
     const vcol = t.columns.find(c => /version/i.test(c));
     t.rows.forEach(row => { const v = String((vcol ? row[vcol] : "") || "").trim(); if (/^\d+\.\d+\.\d+(\.\d+)?$/.test(v)) vers.add(v); });
-    state.releases = [...vers].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    state.releases = sortVersions([...vers]);
   } catch (_) { state.releases = []; }
   return state.releases;
 }
@@ -693,24 +746,30 @@ async function viewChoose() {
   const inSol = (x) => inLicence(x) && sel.solutions.includes(x._sol);
   const invBox = h("div"); m.append(invBox);
   loadInventory().then(inv => clear(invBox).append(inventoryCard(inv)));
-  const verSel = h("select", { "aria-label": "Version" }, h("option", { value: "" }, "Loading versions from Broadcom…"));
-  const verTxt = h("input", { placeholder: "e.g. 9.1.2", value: sel.version, hidden: true, "aria-label": "Version" });
+  // versions: several at once (e.g. the one you run + the one you upgrade to), newest first
+  sel.versions = saved.versions || (saved.version ? [saved.version] : []);
+  const verSel = multiDropdown({ label: "Versions", placeholder: "Loading versions from Broadcom…",
+    quick: [{ label: "Newest", pick: (all) => all.slice(0, 1) }, { label: "Newest of each minor", pick: (all) => {
+      const seen = new Set(); return all.filter(v => { const k = v.split(".").slice(0, 2).join("."); return seen.has(k) ? false : seen.add(k); }); } }],
+    onChange: (v) => { sel.versions = v; persist(); } });
+  const verTxt = h("input", { placeholder: "e.g. 9.1.2.0, 9.1.1.0", value: sel.versions.join(", "), hidden: true, "aria-label": "Versions" });
+  const verList = () => verTxt.hidden ? verSel.value() : sortVersions(verTxt.value.split(/[\s,;]+/).filter(Boolean));
   loadReleases().then(list => {
-    clear(verSel);
     if (!list.length) { verSel.hidden = true; verTxt.hidden = false; return; }
-    list.forEach(x => verSel.append(h("option", { value: x }, x)));
-    verSel.value = list.includes(sel.version) ? sel.version : list[0];
+    const pick = sel.versions.filter(v => list.includes(v));
+    verSel.setOptions(list.map((v, i) => ({ value: v, note: i === 0 ? "newest" : "" })), pick.length ? pick : [list[0]]);
+    sel.versions = verSel.value();
   });
   const autoCb = h("input", { type: "checkbox", checked: sel.auto });
   const autoRow = h("label", { class: "check" }, autoCb, h("span", {}, h("b", {}, "Installation: only what the VCF Installer needs"), h("br"), h("span", { class: "muted small-text" }, "Recommended. Optional components can be added later.")));
-  const productRow = h("div", { class: "row" }, field("Version", h("div", {}, verSel, verTxt)));
+  const productRow = h("div", { class: "row" }, field("Versions", h("div", {}, verSel, verTxt), "Tick several to get e.g. the release you run and the one you upgrade to. Packages shared by them are listed once."));
   const lists = h("div");
   const summary = h("div");
   const results = {};   // kind -> { rows, selected:Set }
   const showBtn = h("button", { class: "btn" }, "Show what's available");
   const dlBtn = h("button", { class: "btn big", disabled: true }, "Download");
   const needsList = () => sel.kinds.some(k => KINDS.find(x => x.value === k).list);
-  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked, licences: sel.licences, solutions2: sel.solutions } }); }
+  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, versions: verList(), auto: autoCb.checked, licences: sel.licences, solutions2: sel.solutions } }); }
   function refreshShape() {
     autoRow.hidden = !sel.kinds.includes("install");
     productRow.hidden = showBtn.hidden = !needsList();
@@ -782,7 +841,8 @@ async function viewChoose() {
       const kd = KINDS.find(x => x.value === k); const r = results[k];
       if (!kd.list || !r) continue;
       if (r.error) { lists.append(h("h3", {}, kd.title), hintBox(r.error.hint, r.error.output)); continue; }
-      if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for this version and product.")); continue; }
+      if (r.failedVersions && r.failedVersions.length) lists.append(alertBox("warn", `${kd.title}: Broadcom did not answer for ${r.failedVersions.join(", ")} — those versions are missing below. Press “Show what's available” to try again.`));
+      if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for these versions and product.")); continue; }
       const mine = r.rows.filter(inSol);
       const notLic = r.rows.filter(x => !inLicence(x)).length, unticked = r.rows.length - mine.length - notLic;
       const hiddenNote = notLic || unticked ? h("span", { class: "muted small-text" }, " (hidden: " +
@@ -805,17 +865,34 @@ async function viewChoose() {
   }
   showBtn.addEventListener("click", () => quiet(busy(showBtn, async () => {
     persist();
-    const version = verTxt.hidden ? verSel.value : verTxt.value.trim();
+    const versions = verList();
+    if (!versions.length && !verTxt.hidden) { toast("Tick at least one version"); return; }
     await Promise.all([loadInventory(), loadSolutions()]); clear(invBox).append(inventoryCard(state.inventory));
     for (const k of sel.kinds) {
       const kd = KINDS.find(x => x.value === k);
       if (!kd.list) continue;
-      const values = { sku: curBaseNow().toUpperCase() };
-      if (version) values["vcf-version"] = version;
-      if (kd.list === "binaries") { values.type = k === "upgrade" ? "UPGRADE" : "INSTALL"; if (k === "install" && autoCb.checked) values["automated-install"] = true; }
-      const r = await api("POST", "/api/run", { command: kd.list + " list", values });
-      if (r.rc !== 0) { results[k] = { rows: [], selected: new Set(), error: { hint: r.hint, output: r.output } }; continue; }
-      const t = r.table || { columns: [], rows: [] };
+      // one list per version, merged: a package shared by several versions is listed once, with all of them
+      const t = { columns: [], rows: [] }; const errs = []; const seen = new Map();
+      for (const version of (versions.length ? versions : [""])) {
+        const values = { sku: curBaseNow().toUpperCase() };
+        if (version) values["vcf-version"] = version;
+        if (kd.list === "binaries") { values.type = k === "upgrade" ? "UPGRADE" : "INSTALL"; if (k === "install" && autoCb.checked) values["automated-install"] = true; }
+        const r = await api("POST", "/api/run", { command: kd.list + " list", values });
+        if (r.rc !== 0) { errs.push({ version, hint: r.hint, output: r.output }); continue; }
+        const tv = r.table || { columns: [], rows: [] };
+        if (!t.columns.length) t.columns = tv.columns.slice();
+        const idc = tv.columns.find(c => /^(bundle\s*)?id$/i.test(c)) || tv.columns.find(c => /id/i.test(c));
+        tv.rows.forEach(row => {
+          const key = idc ? row[idc] : JSON.stringify(row);
+          if (seen.has(key)) { const o = seen.get(key); if (version && !o._rels.includes(version)) o._rels.push(version); return; }
+          const o = { ...row, _rels: version ? [version] : [] }; seen.set(key, o); t.rows.push(o);
+        });
+      }
+      if (errs.length && !t.rows.length) { results[k] = { rows: [], selected: new Set(), error: { hint: errs[0].hint, output: errs.map(e => `[${e.version}] ` + (e.output || "")).join("\n") } }; continue; }
+      if (versions.length > 1) {
+        t.columns.push("Release");
+        t.rows.forEach(x => { x.Release = sortVersions(x._rels).join(", "); });
+      }
       const idKey = t.columns.find(c => /^(bundle\s*)?id$/i.test(c)) || t.columns.find(c => /id/i.test(c));
       const compKey = t.columns.find(c => /^component$/i.test(c)) || t.columns.find(c => /component|name/i.test(c));
       const verKey = t.columns.find(c => /^version$/i.test(c));
@@ -826,7 +903,7 @@ async function viewChoose() {
       const rows = t.rows.map(x => { const c = classify(x[compKey]); return { _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "", _sol: c.solution, _lic: c.licence }; });
       rows.forEach(x => { x._have = isDownloaded(x, state.inventory); });
       // not preselected: already downloaded, or refused last time for lack of licence (tick to try again)
-      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory) && !isUnavailable(x._id, state.inventory)).map(x => x._id)) };
+      results[k] = { failedVersions: errs.map(e => e.version), table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory) && !isUnavailable(x._id, state.inventory)).map(x => x._id)) };
     }
     drawLists(); updateSummary();
   }, "Asking Broadcom…")));
@@ -953,7 +1030,7 @@ async function viewChoose() {
     card(h("h2", {}, "3. Solutions to download"),
       h("p", { class: "muted" }, "Within your licence, tick what you actually use. Only those packages are listed, counted and downloaded."),
       solBox),
-    card(h("h2", {}, "4. Version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
+    card(h("h2", {}, "4. Versions"), productRow, autoRow, h("div", { class: "row" }, showBtn),
       h("p", { class: "muted small-text", hidden: needsList() || null }, "ESX patches and metadata don't need a version.")),
     lists, summary, footer({ back: "folder", primary: dlBtn }));
   redrawKinds();

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 — 2027-01-01
+- **Versions is a multi-select dropdown**, sorted newest first by version number (9.1.10.0 above 9.1.2.0), newest
+  marked. Quick picks: Newest, Newest of each minor, None. Several versions are listed in one go and merged: a package
+  shared by them appears once, and a Release column says which versions it belongs to. If Broadcom does not answer
+  for one version, the others are still listed with a warning. Without a releases list, the text box takes a
+  comma-separated list.
+
 ## 1.5.0 — 2027-01-01
 - **Categorized by licence, then by solution** (see docs/categorization.md). "2. Your licence": VCF or VVF plus the
   add-ons you own (Avi Load Balancer, Data Services Manager, Live Recovery). "3. Solutions to download": Platform,
