@@ -59,12 +59,13 @@ date -u +%Y-%m-%dT%H:%M:%SZ > "$JOB/finished"
 def _apply_result(st: dict, res: dict) -> None:
     st["result_v"] = res.get("v", 1)
     st["licensing_missing"] = res.get("licensing_missing") or []
+    st["unavailable"] = res.get("unavailable") or []
     st["failed_packages"] = res.get("failed_packages") or []
-    st["licensing_only"] = bool(res.get("licensing_only"))
+    st["done_with_notes"] = bool(res.get("done_with_notes"))
     st["downloaded_ids"] = res.get("downloaded_ids") or []
     st["failed_steps"] = res.get("failed_steps") or []
-    if st["licensing_only"] and st["state"] == "failed":
-        st["state"] = "succeeded"      # only unlicensed packages failed: not an error
+    if st["done_with_notes"] and st["state"] == "failed":
+        st["state"] = "succeeded"      # only unlicensed / unpublished packages failed: nothing to fix here
 
 
 class ToolService:

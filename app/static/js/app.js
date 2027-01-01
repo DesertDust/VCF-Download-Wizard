@@ -615,6 +615,7 @@ async function viewFolder() {
 }
 
 // ================================================================== download: choose (multi-select + inventory)
+const ARTIFACT_SOLUTIONS = ["kubernetes", "vkr", "private_ai"];   // only in `artifacts list`
 const KINDS = [
   { value: "install", title: "VCF installation files", text: "Everything the VCF Installer needs for a new deployment", list: "binaries" },
   { value: "upgrade", title: "Upgrade files", text: "Bundles to upgrade an existing VCF", list: "binaries" },
@@ -645,19 +646,29 @@ function isDownloaded(row, inv) {
   const build = ((row._version || "").match(/(\d{6,})$/) || [])[1];
   return !!(comp && build && comp.files.some(f => f.includes(build)));
 }
-// licensable solutions (server: app/vcfdt/solutions.py)
-const BASE_SOLUTIONS = ["core", "ops", "automation", "vks", "vkr", "other"];   // what a VCF licence includes
+// licences + solutions (server: app/vcfdt/solutions.py, from Broadcom's Bill of Materials)
 async function loadSolutions() {
-  if (!state.solutions) { try { state.solutions = (await api("GET", "/api/solutions")).solutions; } catch (_) { state.solutions = []; } }
-  return state.solutions;
+  if (!state.solcat) { try { state.solcat = await api("GET", "/api/solutions"); } catch (_) { state.solcat = { licences: [], solutions: [], components: {}, prefixes: [] }; } }
+  return state.solcat;
 }
-function solutionOf(component) {
-  const c = String(component || "").trim().toUpperCase(); const sols = state.solutions || [];
-  const exact = sols.find(s => s.components.includes(c)); if (exact) return exact.key;
-  let best = "other", len = 0;
-  sols.forEach(s => s.prefixes.forEach(p => { if (c.startsWith(p) && p.length > len) { best = s.key; len = p.length; } }));
-  return best;
+function classify(component) {
+  const cat = state.solcat || { components: {}, prefixes: [] };
+  const c = String(component || "").trim().toUpperCase();
+  if (cat.components[c]) return cat.components[c];
+  const p = cat.prefixes.filter(x => c.startsWith(x.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  return p ? { solution: p.solution, licence: p.licence } : { solution: "other", licence: "vcf" };
 }
+function ownedLicences(keys) {   // licence keys the user has -> licence classes they cover (vcf covers vvf)
+  const cat = state.solcat || { licences: [] };
+  return new Set(cat.licences.filter(l => keys.includes(l.key)).flatMap(l => l.covers));
+}
+function licenceLabel(lic) {
+  if (lic === "vvf") return "VCF & VVF";
+  if (lic === "vcf") return "VCF";
+  const l = ((state.solcat || {}).licences || []).find(x => x.key === lic);
+  return "Add-on: " + (l ? l.short : lic);
+}
+function isUnavailable(id, inv) { return !!(inv && inv.unavailable_ids && inv.unavailable_ids.includes(id)); }
 function isUnlicensed(id, inv) { return !!(inv && inv.unlicensed_ids && inv.unlicensed_ids.includes(id)); }
 function inventoryCard(inv) {
   if (!inv || !inv.exists) return card(h("div", { class: "card-title" }, "Already downloaded"), h("p", { class: "muted" }, "Nothing yet — the download folder is empty."));
@@ -674,9 +685,12 @@ async function viewChoose() {
   const m = page("choose", "What do you want to download?",
     "Tick everything you need — the wizard downloads it all in one go. Items you already have are marked and skipped.");
   const saved = state.ui.downloads2 || {};
-  const sel = { kinds: saved.kinds || ["install"], sku: saved.sku || "VCF", version: saved.version || "", auto: saved.auto !== false, esxForce: false,
-    solutions: saved.solutions || BASE_SOLUTIONS.slice() };
-  const inSol = (x) => sel.solutions.includes(x._sol);
+  const licences0 = saved.licences || [saved.sku === "VVF" ? "vvf" : "vcf"];
+  const sel = { kinds: saved.kinds || ["install"], sku: (licences0.includes("vvf") ? "VVF" : "VCF"), version: saved.version || "", auto: saved.auto !== false, esxForce: false,
+    licences: licences0, solutions: saved.solutions2 || ["platform", "operations", "networks", "automation", "kubernetes", "vkr", "private_ai", "avi", "dsm", "recovery", "other"] };
+  // a row is listed/downloaded when the licence covers it AND its solution is ticked
+  const inLicence = (x) => ownedLicences(sel.licences).has(x._lic);
+  const inSol = (x) => inLicence(x) && sel.solutions.includes(x._sol);
   const invBox = h("div"); m.append(invBox);
   loadInventory().then(inv => clear(invBox).append(inventoryCard(inv)));
   const verSel = h("select", { "aria-label": "Version" }, h("option", { value: "" }, "Loading versions from Broadcom…"));
@@ -689,16 +703,14 @@ async function viewChoose() {
   });
   const autoCb = h("input", { type: "checkbox", checked: sel.auto });
   const autoRow = h("label", { class: "check" }, autoCb, h("span", {}, h("b", {}, "Installation: only what the VCF Installer needs"), h("br"), h("span", { class: "muted small-text" }, "Recommended. Optional components can be added later.")));
-  const productRow = h("div", { class: "row" },
-    h("div", { class: "field", style: "flex:0 0 auto;min-width:0" }, h("label", {}, "Product"), segmented(["VCF", "VVF"], sel.sku, (x) => { sel.sku = x; })),
-    field("Version", h("div", {}, verSel, verTxt)));
+  const productRow = h("div", { class: "row" }, field("Version", h("div", {}, verSel, verTxt)));
   const lists = h("div");
   const summary = h("div");
   const results = {};   // kind -> { rows, selected:Set }
   const showBtn = h("button", { class: "btn" }, "Show what's available");
   const dlBtn = h("button", { class: "btn big", disabled: true }, "Download");
   const needsList = () => sel.kinds.some(k => KINDS.find(x => x.value === k).list);
-  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked, solutions: sel.solutions } }); }
+  function persist() { saveUi({ downloads2: { kinds: sel.kinds, sku: sel.sku, version: verTxt.hidden ? verSel.value : verTxt.value.trim(), auto: autoCb.checked, licences: sel.licences, solutions2: sel.solutions } }); }
   function refreshShape() {
     autoRow.hidden = !sel.kinds.includes("install");
     productRow.hidden = showBtn.hidden = !needsList();
@@ -772,18 +784,21 @@ async function viewChoose() {
       if (r.error) { lists.append(h("h3", {}, kd.title), hintBox(r.error.hint, r.error.output)); continue; }
       if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for this version and product.")); continue; }
       const mine = r.rows.filter(inSol);
-      const hidden = r.rows.length - mine.length;
-      const hiddenNote = hidden ? h("span", { class: "muted small-text" }, ` (${hidden} more in solutions you did not pick)`) : null;
+      const notLic = r.rows.filter(x => !inLicence(x)).length, unticked = r.rows.length - mine.length - notLic;
+      const hiddenNote = notLic || unticked ? h("span", { class: "muted small-text" }, " (hidden: " +
+        [notLic ? `${notLic} not in your licence` : "", unticked ? `${unticked} in solutions you did not tick` : ""].filter(Boolean).join(", ") + ")") : null;
       if (!mine.length) { lists.append(h("h3", {}, kd.title, hiddenNote), alertBox("info", "Nothing here for the solutions you picked.")); continue; }
       const have = mine.filter(x => x._have).length;
       const nolic = mine.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).length;
+      const una = mine.filter(x => !x._have && isUnavailable(x._id, state.inventory)).length;
       const keep = new Set(mine.map(x => x._id));
       const table = { ...r.table, rows: r.table.rows.filter(row => keep.has(row[r.idKey])) };
-      lists.append(h("h3", {}, `${kd.title} — ${mine.length} available` + (have ? `, ${have} already downloaded` : "") + (nolic ? `, ${nolic} Licensing Missing` : ""), hiddenNote),
+      lists.append(h("h3", {}, `${kd.title} — ${mine.length} available` + (have ? `, ${have} already downloaded` : "") + (nolic ? `, ${nolic} Licensing Missing` : "") + (una ? `, ${una} not published by Broadcom` : ""), hiddenNote),
         renderTable(table, { selectable: true, idCol: r.idKey, preselect: [...r.selected].filter(i => keep.has(i)),
-          rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : (isUnlicensed(row[r.idKey], state.inventory) ? "nolicense" : ""),
+          rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : (isUnlicensed(row[r.idKey], state.inventory) ? "nolicense" : isUnavailable(row[r.idKey], state.inventory) ? "unavailable" : ""),
           extraCol: { title: "", cell: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? h("span", { class: "badge have" }, "✓ Downloaded")
-            : isUnlicensed(row[r.idKey], state.inventory) ? h("span", { class: "badge nolicense", title: "Broadcom refused this package to your activation code on the last try" }, "Licensing Missing") : "" },
+            : isUnlicensed(row[r.idKey], state.inventory) ? h("span", { class: "badge nolicense", title: "Broadcom refused this package to your activation code on the last try" }, "Licensing Missing")
+            : isUnavailable(row[r.idKey], state.inventory) ? h("span", { class: "badge unavailable", title: "Last try: Broadcom's registry did not have this image (MANIFEST_UNKNOWN). Tick to try again." }, "Not published by Broadcom") : "" },
           onSelect: (ids) => { r.selected = new Set([...[...r.selected].filter(i => !keep.has(i)), ...ids]); updateSummary(); } }));
     }
     drawSolutionCounts();
@@ -795,7 +810,7 @@ async function viewChoose() {
     for (const k of sel.kinds) {
       const kd = KINDS.find(x => x.value === k);
       if (!kd.list) continue;
-      const values = { sku: sel.sku };
+      const values = { sku: curBaseNow().toUpperCase() };
       if (version) values["vcf-version"] = version;
       if (kd.list === "binaries") { values.type = k === "upgrade" ? "UPGRADE" : "INSTALL"; if (k === "install" && autoCb.checked) values["automated-install"] = true; }
       const r = await api("POST", "/api/run", { command: kd.list + " list", values });
@@ -805,13 +820,13 @@ async function viewChoose() {
       const compKey = t.columns.find(c => /^component$/i.test(c)) || t.columns.find(c => /component|name/i.test(c));
       const verKey = t.columns.find(c => /^version$/i.test(c));
       const sizeKey = t.columns.find(c => /size/i.test(c));
-      const solName = (k2) => ((state.solutions || []).find(s => s.key === k2) || {}).short || k2;
-      if (!t.columns.includes("Solution")) { t.columns = t.columns.slice(); t.columns.splice(Math.max(0, t.columns.indexOf(compKey)), 0, "Solution"); }
-      t.rows.forEach(x => { x.Solution = solName(solutionOf(x[compKey])); });
-      const rows = t.rows.map(x => ({ _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "", _sol: solutionOf(x[compKey]) }));
+      const solName = (k2) => (((state.solcat || {}).solutions || []).find(s => s.key === k2) || {}).short || k2;
+      if (!t.columns.includes("Solution")) { t.columns = t.columns.slice(); t.columns.splice(Math.max(0, t.columns.indexOf(compKey)), 0, "Solution"); t.columns.push("Licence"); }
+      t.rows.forEach(x => { const c = classify(x[compKey]); x.Solution = solName(c.solution); x.Licence = licenceLabel(c.licence); });
+      const rows = t.rows.map(x => { const c = classify(x[compKey]); return { _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "", _sol: c.solution, _lic: c.licence }; });
       rows.forEach(x => { x._have = isDownloaded(x, state.inventory); });
       // not preselected: already downloaded, or refused last time for lack of licence (tick to try again)
-      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory)).map(x => x._id)) };
+      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory) && !isUnavailable(x._id, state.inventory)).map(x => x._id)) };
     }
     drawLists(); updateSummary();
   }, "Asking Broadcom…")));
@@ -839,54 +854,91 @@ async function viewChoose() {
   const esxForce = h("input", { type: "checkbox" });
   const esxOpts = more("ESX options", h("label", { class: "check" }, esxForce, h("span", {}, "Start ESX from scratch (delete existing ESX content in the download folder first)")),
     h("p", { class: "muted small-text" }, "To skip ESX platforms you don't use (6.7, DPU, Arm), use Expert tools → All tool commands → esx configuration."));
-  // ---- solutions (by licence)
-  const solBox = h("div"); const solHint = h("div"); const solCounts = {};
+  // ---- licences + solutions
+  const licBox = h("div"); const solBox = h("div"); const solHint = h("div"); const solCounts = {};
+  const solLicences = () => {   // solution -> licence classes of its components
+    const m = {}; const cat = state.solcat || { components: {}, prefixes: [] };
+    Object.values(cat.components).concat(cat.prefixes).forEach(x => { (m[x.solution] = m[x.solution] || new Set()).add(x.licence); });
+    Object.values(results).flatMap(r => r.rows || []).forEach(x => { (m[x._sol] = m[x._sol] || new Set()).add(x._lic); });
+    return m;
+  };
+  function solState(key) {    // "ok" | "partly" | reason why it is not in the licence
+    const owned = ownedLicences(sel.licences); const lics = [...(solLicences()[key] || new Set(["vcf"]))];
+    if (lics.every(l => owned.has(l))) return "ok";
+    if (lics.some(l => owned.has(l))) return "partly";
+    const addon = ((state.solcat || {}).licences || []).find(l => !l.base && lics.includes(l.key));
+    return addon ? `Tick the ${addon.short} add-on above` : "Needs VCF";
+  }
+  function drawLicences() {
+    clear(licBox);
+    const cat = state.solcat || { licences: [] };
+    const base = cat.licences.filter(l => l.base); const addons = cat.licences.filter(l => !l.base);
+    const curBase = sel.licences.find(k => base.some(b => b.key === k)) || "vcf";
+    licBox.append(
+      choiceCards("licbase", base.map(l => ({ value: l.key, title: l.title, text: l.text })), curBase, (v) => {
+        sel.licences = [v, ...sel.licences.filter(k => !base.some(b => b.key === k))]; sel.sku = v.toUpperCase();
+        persist(); drawSolutions(); drawLists(); updateSummary();
+        if (Object.keys(results).length) toast("Product changed — press “Show what's available” to reload the lists");
+      }),
+      h("h3", {}, "Add-ons you own"),
+      choiceCards("licaddon", addons.map(l => ({ value: l.key, title: l.title, text: l.text })), sel.licences.filter(k => addons.some(a => a.key === k)), (v) => {
+        sel.licences = [curBaseNow(), ...v];
+        // a newly owned add-on: also tick its solution
+        v.forEach(k => { if (!sel.solutions.includes(k)) sel.solutions.push(k); });
+        persist(); drawSolutions(); drawLists(); updateSummary();
+      }, { multi: true }));
+  }
+  const curBaseNow = () => sel.licences.find(k => k === "vcf" || k === "vvf") || "vcf";
   function drawSolutionCounts() {
+    const owned = ownedLicences(sel.licences);
     for (const [key, el] of Object.entries(solCounts)) {
-      const rows = Object.values(results).flatMap(r => r.rows || []).filter(x => x._sol === key);
-      const ids = new Set(rows.map(x => x._id));
-      const nolic = rows.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).map(x => x._id);
-      const have = rows.filter(x => x._have).map(x => x._id);
       clear(el);
       if (!Object.keys(results).length) continue;
-      el.append(ids.size ? `${ids.size} package${ids.size === 1 ? "" : "s"}` + (new Set(have).size ? ` · ${new Set(have).size} downloaded` : "") : "nothing in these lists",
-        new Set(nolic).size ? h("span", { class: "badge nolicense", style: "margin-left:6px" }, `${new Set(nolic).size} Licensing Missing`) : null);
+      const rows = Object.values(results).flatMap(r => r.rows || []).filter(x => x._sol === key && owned.has(x._lic));
+      const uniq = (xs) => new Set(xs.map(x => x._id)).size;
+      const n = uniq(rows), have = uniq(rows.filter(x => x._have));
+      const nolic = uniq(rows.filter(x => !x._have && isUnlicensed(x._id, state.inventory)));
+      const una = uniq(rows.filter(x => !x._have && isUnavailable(x._id, state.inventory)));
+      el.append(n ? `${n} package${n === 1 ? "" : "s"}` + (have ? ` · ${have} downloaded` : "") : "nothing in these lists",
+        nolic ? h("span", { class: "badge nolicense" }, `${nolic} Licensing Missing`) : null,
+        una ? h("span", { class: "badge unavailable" }, `${una} not published`) : null);
     }
     clear(solHint);
-    const chosen = (state.solutions || []).filter(s => sel.solutions.includes(s.key));
-    const needArt = chosen.filter(s => s.kinds.length === 1 && s.kinds[0] === "artifacts");
+    const chosen = ((state.solcat || {}).solutions || []).filter(s => sel.solutions.includes(s.key) && solState(s.key) !== "Needs VCF" && !String(solState(s.key)).startsWith("Tick"));
+    const needArt = chosen.filter(s => ARTIFACT_SOLUTIONS.includes(s.key));
     if (needArt.length && !sel.kinds.includes("artifacts")) {
       const add = h("button", { class: "btn small" }, "Add workload artifacts");
-      add.addEventListener("click", () => { sel.kinds = [...sel.kinds, "artifacts"]; persist(); redrawKinds(); refreshShape(); });
-      solHint.append(alertBox("info", `${needArt.map(s => s.short).join(", ")} ${needArt.length === 1 ? "is" : "are"} only in “Workload artifacts”. `, add));
+      add.addEventListener("click", () => { sel.kinds = [...sel.kinds, "artifacts"]; persist(); redrawKinds(); refreshShape(); drawSolutionCounts(); });
+      solHint.append(alertBox("info", `${needArt.map(s => s.short).join(", ")} ${needArt.length === 1 ? "comes" : "come"} from “Workload artifacts”. `, add));
     }
-    if (sel.solutions.includes("avi") && sel.kinds.includes("install") && autoCb.checked)
-      solHint.append(alertBox("info", "Avi Load Balancer is not listed with “only what the VCF Installer needs”. Untick that option to see it."));
+    if (sel.licences.includes("avi") && sel.solutions.includes("avi") && sel.kinds.includes("install") && autoCb.checked)
+      solHint.append(alertBox("info", "Avi Load Balancer is not part of “only what the VCF Installer needs”. Untick that option to list it."));
   }
   function drawSolutions() {
     clear(solBox);
     const wrap = h("div", { class: "choices sol" });
-    (state.solutions || []).forEach(s => {
-      const inp = h("input", { type: "checkbox", checked: sel.solutions.includes(s.key) });
+    ((state.solcat || {}).solutions || []).forEach(s => {
+      const st = solState(s.key); const allowed = st === "ok" || st === "partly";
+      const inp = h("input", { type: "checkbox", checked: allowed && sel.solutions.includes(s.key), disabled: !allowed });
       const cnt = h("span", { class: "solcount small-text" }); solCounts[s.key] = cnt;
-      const c = h("label", { class: "choice" + (inp.checked ? " on" : "") }, inp, h("b", {}, s.title), h("span", {}, s.text), cnt);
+      const note = !allowed ? h("span", { class: "badge muted-badge" }, st) : st === "partly" ? h("span", { class: "small-text muted" }, "Partly in your licence — the rest is hidden") : null;
+      const c = h("label", { class: "choice" + (inp.checked ? " on" : "") + (allowed ? "" : " off") }, inp, h("b", {}, s.title), h("span", {}, s.text), note, cnt);
       inp.addEventListener("change", () => {
         sel.solutions = inp.checked ? [...new Set([...sel.solutions, s.key])] : sel.solutions.filter(x => x !== s.key);
         c.classList.toggle("on", inp.checked); persist(); drawLists(); updateSummary();
       });
       wrap.append(c);
     });
-    const quick = (label, keys) => { const b = h("button", { class: "btn small ghost" }, label);
-      b.addEventListener("click", () => { sel.solutions = keys(); persist(); drawSolutions(); drawLists(); updateSummary(); }); return b; };
-    solBox.append(h("div", { class: "row" }, quick("VCF licence", () => BASE_SOLUTIONS.slice()),
-      quick("Everything", () => (state.solutions || []).map(s => s.key)),
-      quick("Skip Licensing Missing", () => sel.solutions.filter(key => {
-        const rows = Object.values(results).flatMap(r => r.rows || []).filter(x => x._sol === key && !x._have);
-        return !rows.length || rows.some(x => !isUnlicensed(x._id, state.inventory));
-      }))), wrap, solHint);
+    const quick = (label, fn) => { const b = h("button", { class: "btn small ghost" }, label);
+      b.addEventListener("click", () => { sel.solutions = fn(); persist(); drawSolutions(); drawLists(); updateSummary(); }); return b; };
+    const all = () => ((state.solcat || {}).solutions || []).map(s => s.key);
+    solBox.append(h("div", { class: "row" },
+      quick("Everything in my licence", all),
+      quick("Without Kubernetes releases", () => all().filter(k => k !== "vkr")),
+      quick("Only what the platform needs", () => ["platform", "operations", "other"])), wrap, solHint);
     drawSolutionCounts();
   }
-  loadSolutions().then(drawSolutions);
+  loadSolutions().then(() => { drawLicences(); drawSolutions(); });
   autoCb.addEventListener("change", () => { persist(); drawSolutionCounts(); });
   const kindsBox = h("div");
   function redrawKinds() {
@@ -896,10 +948,12 @@ async function viewChoose() {
   m.append(
     card(h("h2", {}, "1. Tick what you need"),
       kindsBox, esxOpts),
-    card(h("h2", {}, "2. Solutions you are licensed for"),
-      h("p", { class: "muted" }, "Only packages of the ticked solutions are listed and downloaded. Packages Broadcom refused last time are marked Licensing Missing."),
+    card(h("h2", {}, "2. Your licence"),
+      h("p", { class: "muted" }, "What your Broadcom activation code is entitled to. Packages outside it are not listed."), licBox),
+    card(h("h2", {}, "3. Solutions to download"),
+      h("p", { class: "muted" }, "Within your licence, tick what you actually use. Only those packages are listed, counted and downloaded."),
       solBox),
-    card(h("h2", {}, "3. Product and version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
+    card(h("h2", {}, "4. Version"), productRow, autoRow, h("div", { class: "row" }, showBtn),
       h("p", { class: "muted small-text", hidden: needsList() || null }, "ESX patches and metadata don't need a version.")),
     lists, summary, footer({ back: "folder", primary: dlBtn }));
   redrawKinds();
@@ -973,6 +1027,7 @@ function jobPanel(jid, { title, onDone, transfer = false } = {}) {
         bar.classList.remove("indeterminate");
         if (s.state === "succeeded") { bar.firstChild.style.width = "100%"; pctEl.textContent = "100%"; }
         if (s.licensing_missing && s.licensing_missing.length) result.append(licensingCard(s.licensing_missing));
+        if (s.unavailable && s.unavailable.length) result.append(unavailableCard(s.unavailable));
         if (s.state === "failed" && s.failed_packages && s.failed_packages.length) result.append(packagesCard(s.failed_packages));
         if (s.state === "failed" && s.failed_steps && s.failed_steps.length && !(s.failed_packages && s.failed_packages.length))
           result.append(alertBox("warn", h("b", { class: "t" }, `Part ${s.failed_steps.join(", ")} did not run or did not finish`),
@@ -1001,6 +1056,13 @@ function licensingCard(list) {
       "To get them, add the entitlement to your Broadcom account (or use an activation code that has it) and download them again."),
     pkgRows(list, () => h("span", { class: "badge nolicense" }, "Licensing Missing")));
 }
+function unavailableCard(list) {
+  return h("div", { class: "alert info" },
+    h("b", { class: "t" }, `Not published by Broadcom — ${list.length} package${list.length === 1 ? "" : "s"}`),
+    h("p", {}, "Broadcom's registry answered MANIFEST_UNKNOWN: the image listed in the release is not there (not published yet, or moved). ",
+      "This is not a licence refusal and nothing on this server can fix it. Try again later; if it persists, open a Broadcom support case."),
+    pkgRows(list, () => h("span", { class: "badge unavailable" }, "Not published")));
+}
 function packagesCard(list) {
   return h("div", { class: "alert err" }, h("b", { class: "t" }, `Failed — ${list.length} package${list.length === 1 ? "" : "s"}`),
     h("p", {}, "These failed for another reason (not licensing). Open the log below for the cause."),
@@ -1026,7 +1088,7 @@ async function viewProgress() {
   const after = h("div");
   m.append(jobPanel(id, { title: job ? job.title : "Download", transfer: !!(job && job.store), onDone: (s, _t, result) => {
     if (s.state === "succeeded") result.prepend(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`,
-      s.licensing_only ? ` ${s.licensing_missing.length} package${s.licensing_missing.length === 1 ? " is" : "s are"} not part of your licence — see Licensing Missing below.` : ""));
+      s.done_with_notes ? ` ${[s.licensing_missing.length ? `${s.licensing_missing.length} Licensing Missing` : "", s.unavailable.length ? `${s.unavailable.length} not published by Broadcom` : ""].filter(Boolean).join(", ")} — see below. Nothing to fix on this server.` : ""));
     state.inventory = null;
     clear(after).append(footer({ back: "choose",
       secondary: h("button", { class: "btn ghost", onclick: () => go("choose") }, s.state === "succeeded" ? "Download more" : "Try again"),

@@ -18,11 +18,16 @@ def test_tables_of_real_912_output_are_parsed():
     assert any(t["id"] == DSM and t["component"] == "DSM" and t["version"] == "9.1.2.0.25920607" for t in todo)
     assert sum(r["status"] == "SUCCESS" for r in summary) == 32 + 16
     assert sum(r["status"] == "FAILED" for r in summary) == 31
+    assert not any(r["component"][0].isdigit() for r in summary)      # "0 CANCELLED | 0 SUCCESS | ..." is not a row
 
 
-def test_registry_refusals_are_licensing_and_network_errors_are_not():
+def test_registry_answers_are_sorted_by_cause():
     causes = console_causes(CONSOLE)
-    assert set(causes["SUPERVISOR_SERVICE_CONTOUR"]) == {"licensing"}          # MANIFEST_UNKNOWN
+    # MANIFEST_UNKNOWN = image not in Broadcom's registry - Contour is part of VCF *and* VVF (9.1.2 BOM), so not licensing
+    assert set(causes["SUPERVISOR_SERVICE_CONTOUR"]) == {"unavailable"}
+    assert console_causes("[X]: Failed to pull image y. Cause: GET https://r/v2/y: DENIED: requested access denied\n") \
+        == {"X": ["licensing"]}
+    assert console_causes("[X]: Failed to pull image y. Cause: UNAUTHORIZED: authentication required\n") == {"X": ["licensing"]}
     assert "unknown" in causes["VKS_STANDARD_PACKAGES"]                       # "Exit code: 1. Output:" (empty)
     other = console_causes("[HARBOR]: Failed to pull image x (max 3 retries). Cause: dial tcp: i/o timeout\n")
     assert other == {"HARBOR": ["error"]}
@@ -34,20 +39,24 @@ def test_depot_403_lines_give_the_refused_ids():
     assert forbidden_ids(VDT, since=2e9) == set()                               # lines older than the job: ignored
 
 
-def test_every_failed_package_of_the_real_run_is_licensing_missing():
+def test_failed_packages_of_the_real_run_are_licensing_or_unpublished():
     r = analyse(CONSOLE, VDT, exit_code=1, total_steps=4, started="2026-12-31T21:21:52Z")
-    comps = {(p["component"], p["version"]) for p in r["licensing_missing"]}
-    assert len(r["licensing_missing"]) == 31 and r["failed_packages"] == []
-    assert ("DSM", "9.1.2.0.25920607") in comps and ("SUPERVISOR_SERVICE_CONTOUR", "1.33.7") in comps
+    lic = {p["component"] for p in r["licensing_missing"]}
+    una = {(p["component"], p["version"]) for p in r["unavailable"]}
+    # 403 from the depot: only these three
+    assert lic == {"DSM", "SUPERVISOR_SERVICE_NATIVE_OBJECT_STORE", "SUPERVISOR_SERVICE_LCI"}
     assert next(p for p in r["licensing_missing"] if p["component"] == "DSM")["id"] == DSM
+    # the other 28: registry MANIFEST_UNKNOWN (or empty output next to it)
+    assert len(r["unavailable"]) == 28 and ("SUPERVISOR_SERVICE_CONTOUR", "1.33.7") in una
+    assert r["failed_packages"] == []
     # but ESX patches + metadata (steps 3, 4) never ran under the old stop-at-first-failure chain: still a failure
-    assert r["failed_steps"] == [3, 4] and r["licensing_only"] is False
+    assert r["failed_steps"] == [3, 4] and r["done_with_notes"] is False
 
 
 def test_job_that_failed_only_for_licensing_counts_as_done():
     r = analyse(CONSOLE + REST, VDT, exit_code=1, total_steps=4, step_rc={1: 0, 2: 1, 3: 0, 4: 0},
                 started="2026-12-31T21:21:52Z")
-    assert r["licensing_only"] is True and r["failed_steps"] == []
+    assert r["done_with_notes"] is True and r["failed_steps"] == []
 
 
 def test_a_real_error_next_to_licensing_keeps_the_job_failed():
@@ -55,12 +64,13 @@ def test_a_real_error_next_to_licensing_keeps_the_job_failed():
                              "map[manifest:supervisor-service-contour/ga/1.33.7/contour]", "dial tcp: i/o timeout", 1)
     r = analyse(broken + REST, VDT, exit_code=1, total_steps=4, step_rc={1: 0, 2: 1, 3: 0, 4: 0})
     assert [p["component"] for p in r["failed_packages"]] == ["SUPERVISOR_SERVICE_CONTOUR"]
-    assert r["licensing_only"] is False and r["failed_steps"] == [2]
+    assert r["done_with_notes"] is False and r["failed_steps"] == [2]
 
 
 def test_successful_job_has_nothing_to_report():
     r = analyse("Download completed successfully.\n", "", exit_code=0)
-    assert r["licensing_missing"] == r["failed_packages"] == r["failed_steps"] == [] and r["licensing_only"] is False
+    assert r["licensing_missing"] == r["unavailable"] == r["failed_packages"] == r["failed_steps"] == []
+    assert r["done_with_notes"] is False
 
 
 def test_packages_that_did_download_in_a_failed_job_are_known():

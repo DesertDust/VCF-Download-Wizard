@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import __version__, storage
+from . import __version__, licensing, storage
 from . import depot_inventory as dinv
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
 from .profiles import SETTINGS_KEYS, ProfileStore
@@ -652,8 +652,9 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
 
     @app.get("/api/solutions")
     def solutions_list():
-        """Licensable solutions (VCF/VVF platform, VKS, VKR, PAIS, DSM, AVI...) and which components belong to each."""
-        return {"solutions": solutions.catalog()}
+        """Licences (VCF, VVF, add-ons), solutions (what a package is for) and the component -> (solution, licence)
+        map taken from Broadcom's Bill of Materials."""
+        return solutions.catalog()
 
     @app.post("/api/run")
     def run(body: RunIn, request: Request):
@@ -776,33 +777,38 @@ true""", timeout=300)
                 c = comps.setdefault(name, {"name": name, "files": [], "bytes": 0})
                 c["files"].append(fname)
                 c["bytes"] += int(size)
-        done, unlicensed = _id_history(s, store)
+        done, unlicensed, unavailable = _id_history(s, store)
         return {"exists": True, "store": store, "total_kb": total, "sections": sections,
                 "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done),
-                "unlicensed_ids": sorted(unlicensed)}
+                "unlicensed_ids": sorted(unlicensed), "unavailable_ids": sorted(unavailable)}
 
-    def _id_history(s: Session, store: str) -> tuple[set[str], set[str]]:
-        """(bundle IDs downloaded into this folder, IDs Broadcom refused to this account = Licensing Missing),
-        replaying download jobs oldest first so a later success (licence added) wins over an older refusal."""
-        done, unlicensed = set(), set()
+    def _id_history(s: Session, store: str) -> tuple[set[str], set[str], set[str]]:
+        """(bundle IDs downloaded into this folder, IDs Broadcom refused to this account = Licensing Missing,
+        IDs whose images Broadcom's registry does not have = Not published), replaying download jobs oldest first
+        so a later success wins over an older refusal."""
+        done, unlicensed, unavailable = set(), set(), set()
         for j in reversed(s.tool.list_jobs(limit=100)):
             if not re.search(r"download|binaries|artifacts", j.get("key") or ""):
                 continue
-            if j.get("state") == "failed" and "licensing_missing" not in j:
+            if j.get("exit_code") not in (None, 0) and j.get("result_v") != licensing.RESULT_VERSION:
                 try:
                     j.update(s.tool.job_outcome(j["id"], dict(j)))
                 except (ToolError, RemoteError):
                     pass
+            if j.get("state") not in ("succeeded", "failed"):
+                continue
             lic = {p["id"] for p in j.get("licensing_missing") or [] if p.get("id")}
-            unlicensed = (unlicensed - set(j.get("ids") or [])) | lic if j.get("state") in ("succeeded", "failed") \
-                else unlicensed
+            una = {p["id"] for p in j.get("unavailable") or [] if p.get("id")}
+            tried = set(j.get("ids") or [])
+            unlicensed = (unlicensed - tried) | lic
+            unavailable = (unavailable - tried) | una
             # only downloads that wrote to THIS folder (jobs before 1.3 did not record it: the file check covers them)
             if (j.get("store") or "").rstrip("/") == store.rstrip("/"):
                 if j.get("state") == "succeeded":
-                    done = (done | set(j.get("ids") or [])) - lic
+                    done = (done | tried) - lic - una
                 else:   # a failed job still downloaded some packages: the summary table says which
                     done |= set(j.get("downloaded_ids") or [])
-        return done, unlicensed
+        return done, unlicensed, unavailable
 
     # ---------------------------------------------------------- depot inventory + cleanup of old packages
     def _inv_store(s: Session, store: str | None) -> str:

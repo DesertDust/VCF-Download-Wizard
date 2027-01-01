@@ -1,12 +1,14 @@
-"""Tell "Broadcom will not give this account the package" (Licensing Missing) apart from real download errors.
+"""Sort the FAILED packages of a download run by cause. vcf-download-tool reports all of them the same way (FAILED
+row, exit code 1); only the cause tells them apart:
 
-vcf-download-tool reports both the same way: the package row says FAILED and the run exits non-zero. The difference
-is only in the cause:
-  * depot binaries   -> vdt.log: "Failed to download binaries for id <uuid> with error Access forbidden:
-                        insufficient permission to access the depot. Depot Error: 403 Forbidden" (console: nothing)
-  * OCI images       -> console: "[COMPONENT]: Failed to pull image ... MANIFEST_UNKNOWN / DENIED / UNAUTHORIZED"
-                        (the registry hides images the activation code is not entitled to)
-Everything else (network, disk, checksum, timeouts...) stays an error.
+  licensing    Broadcom refuses the package to this activation code - depot "403 Forbidden / Access forbidden:
+               insufficient permission" (vdt.log only), registry DENIED / UNAUTHORIZED.   -> "Licensing Missing"
+  unavailable  The registry does not have the image: MANIFEST_UNKNOWN / NAME_UNKNOWN ("The named manifest is not
+               known to the registry"). Broadcom-side: the path/tag in the release manifest is not published (yet)
+               or moved (KB 380745/451356 pattern). Entitled packages get this too - e.g. Contour and Harbor, which the
+               9.1.2 BOM lists as part of VCF and VVF - so it is NOT a licensing answer.   -> "Not published by Broadcom"
+  error        network, disk, TLS, timeouts, checksums, rate limits... -> a real failure
+Neither licensing nor unavailable can be fixed on this server, so a run that failed only for them counts as done.
 """
 from __future__ import annotations
 
@@ -19,9 +21,11 @@ UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 _UUID = re.compile(UUID)
 _STEP = re.compile(r"^===== Step (\d+) of (\d+):", re.M)
 _BLOCK = re.compile(r"^\[([A-Z0-9_]+)\]:\s+Failed to (?:pull|download)\b")
-# registry/depot answers that mean "not entitled", not "broken"
-_LICENSE_CAUSE = re.compile(r"MANIFEST_UNKNOWN|NAME_UNKNOWN|\bDENIED\b|UNAUTHORIZED|403 Forbidden|Access forbidden|"
-                            r"insufficient permission|not entitled", re.I)
+# registry/depot answers that mean "not entitled"
+_LICENSE_CAUSE = re.compile(r"\bDENIED\b|UNAUTHORIZED|403 Forbidden|Access forbidden|insufficient permission|"
+                            r"not entitled", re.I)
+# the registry does not have it (Broadcom-side), whoever asks
+_UNAVAILABLE_CAUSE = re.compile(r"MANIFEST_UNKNOWN|NAME_UNKNOWN|manifest unknown|not known to the registry", re.I)
 # causes that are clearly NOT about entitlement
 _OTHER_CAUSE = re.compile(r"timeout|timed out|connection (refused|reset)|no such host|unknownhost|network is unreachable|"
                           r"no space|x509|certificate|tls handshake|\bEOF\b|TOOMANYREQUESTS|\b5\d\d\b|"
@@ -29,7 +33,7 @@ _OTHER_CAUSE = re.compile(r"timeout|timed out|connection (refused|reset)|no such
 _FORBIDDEN_LINE = re.compile(rf"\bid ({UUID})\b.*(?:Access forbidden|insufficient permission|403 Forbidden)", re.I)
 _VDT_TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d{4})")
 
-RESULT_VERSION = 2            # bump when analyse() learns something new: cached result.json files get redone
+RESULT_VERSION = 3            # bump when analyse() learns something new: cached result.json files get redone
 
 # filters used on the VM so only the interesting part of huge logs travels over SSH
 CONSOLE_NOISE = r"Download Progress|Downloading OCI images|still in progress|imgpkg (tag list|describe) failed"
@@ -61,7 +65,7 @@ def parse_tables(text: str) -> tuple[list[dict], list[dict]]:
             todo.append({"id": row["ID"], "component": row.get("Component", ""),
                          "name": row.get("Component Full Name", ""), "version": row.get("Version", ""),
                          "type": row.get("Type", "") or row.get("Image Type", "")})
-        elif "Status" in header and row.get("Component"):
+        elif "Status" in header and row.get("Component") and not re.match(r"^\d+ [A-Z_]+$", row["Component"]):
             summary.append({"component": row["Component"], "name": row.get("Component Full Name", ""),
                             "version": row.get("Version", ""), "type": row.get("Type", "") or row.get("Image Type", ""),
                             "status": row["Status"].upper()})
@@ -71,13 +75,16 @@ def parse_tables(text: str) -> tuple[list[dict], list[dict]]:
 def _cause(block: str) -> str:
     if _LICENSE_CAUSE.search(block):
         return "licensing"
+    if _UNAVAILABLE_CAUSE.search(block):
+        return "unavailable"
     if _OTHER_CAUSE.search(block):
         return "error"
     return "unknown"          # e.g. "imgpkg ... Exit code: 1. Output:" with nothing after it
 
 
 def console_causes(text: str) -> dict[str, list[str]]:
-    """component -> ["licensing" | "error" | "unknown", ...], one per '[COMPONENT]: Failed to pull ...' block."""
+    """component -> ["licensing" | "unavailable" | "error" | "unknown", ...], one per '[COMPONENT]: Failed to ...'
+    block on the console."""
     out: dict[str, list[str]] = {}
     comp, buf = None, []
 
@@ -130,10 +137,9 @@ def _iso(ts: str | None) -> float | None:
 
 def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_code: int | None = None,
             step_rc: dict[int, int] | None = None, total_steps: int = 1, started: str | None = None) -> dict:
-    """Split a finished download job's failures into licensing_missing (packages) and real problems.
+    """Sort a finished download job's failed packages into licensing_missing, unavailable and failed_packages.
 
-    licensing_only = the run failed, but ONLY because of packages Broadcom does not license to this account,
-    so the job counts as done.
+    done_with_notes = the run failed, but only because of licensing / unavailable packages: the job counts as done.
     """
     job_ids = set(ids or [])
     forbidden = forbidden_ids(vdt_lines, job_ids or None, _iso(started))
@@ -148,6 +154,7 @@ def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_
 
     todo_all: dict[str, dict] = {}
     licensing: dict[str, dict] = {}
+    unavailable: dict[str, dict] = {}
     problems: list[dict] = []
     downloaded: set[str] = set()
     bad_steps = []
@@ -171,32 +178,40 @@ def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_
                 if pkg:
                     downloaded.add(pkg["id"])
         failed = [r for r in summary if r["status"] == "FAILED"]
-        step_licensing = 0
+        step_notes = 0
         for r in failed:
             pkg = by_key.get((r["component"], r["version"], r["type"])) or by_key.get((r["component"], r["version"], ""))
             cs = causes.get(r["component"]) or []
-            # registry answers are per component: all blocks must point at entitlement; a block without any cause
-            # (empty imgpkg output) counts as licensing only next to explicit entitlement refusals of that component
-            lic = (pkg is not None and pkg["id"] in forbidden) or \
-                  ("licensing" in cs and "error" not in cs)
+            # registry answers are per component, not per package: any real error wins; a block with an empty cause
+            # (imgpkg "Output:" with nothing after it) follows the explicit answers of the same component
             entry = {"id": pkg["id"] if pkg else None, "component": r["component"], "name": r["name"] or
                      (pkg or {}).get("name", ""), "version": r["version"], "type": r["type"]}
-            if lic:
-                licensing[entry["id"] or f'{r["component"]}|{r["version"]}|{r["type"]}'] = entry
-                step_licensing += 1
+            key = entry["id"] or f'{r["component"]}|{r["version"]}|{r["type"]}'
+            if (pkg is not None and pkg["id"] in forbidden) or ("licensing" in cs and "error" not in cs):
+                licensing[key] = entry
+                step_notes += 1
+            elif "unavailable" in cs and "error" not in cs:
+                unavailable[key] = entry
+                step_notes += 1
             else:
                 problems.append(entry)
         rc = (step_rc or {}).get(n)
         if rc is None and n == max(segs) and exit_code not in (None, 0):
             rc = exit_code                              # old jobs: the last step that ran is the one that failed
-        if rc not in (None, 0) and not (failed and step_licensing == len(failed)):
+        if rc not in (None, 0) and not (failed and step_notes == len(failed)):
             bad_steps.append(n)
     # forbidden IDs that never reached a summary table (e.g. the run was cut short) still deserve the label
     for i in forbidden:
         if i in todo_all and not any(e["id"] == i for e in licensing.values()):
             t = todo_all[i]
             licensing[i] = {k: t[k] for k in ("id", "component", "name", "version", "type")}
-    lic_list = sorted(licensing.values(), key=lambda e: (e["component"], e["version"]))
-    return {"licensing_missing": lic_list, "failed_packages": problems, "failed_steps": bad_steps,
-            "downloaded_ids": sorted(downloaded - set(licensing)), "v": RESULT_VERSION,
-            "licensing_only": bool(exit_code not in (None, 0) and lic_list and not bad_steps and not problems)}
+    for k in set(licensing) & set(unavailable):
+        unavailable.pop(k)
+    order = lambda e: (e["component"], e["version"])  # noqa: E731
+    lic_list = sorted(licensing.values(), key=order)
+    una_list = sorted(unavailable.values(), key=order)
+    return {"licensing_missing": lic_list, "unavailable": una_list, "failed_packages": problems,
+            "failed_steps": bad_steps, "downloaded_ids": sorted(downloaded - set(licensing) - set(unavailable)),
+            "v": RESULT_VERSION,
+            "done_with_notes": bool(exit_code not in (None, 0) and (lic_list or una_list) and not bad_steps
+                                    and not problems)}

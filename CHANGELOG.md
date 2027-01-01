@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 — 2027-01-01
+- **Categorized by licence, then by solution** (see docs/categorization.md). "2. Your licence": VCF or VVF plus the
+  add-ons you own (Avi Load Balancer, Data Services Manager, Live Recovery). "3. Solutions to download": Platform,
+  Operations & fleet, Networks & HCX, Automation & VCF services, Supervisor & VKS, Kubernetes releases, Private AI
+  and the add-ons. Solutions outside the licence are greyed out with the reason ("Needs VCF", "Tick the DSM add-on").
+  The component → licence mapping follows Broadcom's VCF 9.1.2 Bill of Materials; all 65 components are mapped.
+- Lists gain a **Licence** column (VCF & VVF / VCF / Add-on) and say how many packages are hidden and why.
+- **Fix**: `MANIFEST_UNKNOWN` from Broadcom's registry is no longer called "Licensing Missing". It also hits packages
+  that are part of every licence (Contour, Harbor, VKS), so it now shows as **Not published by Broadcom**. Only depot
+  403 / registry DENIED / UNAUTHORIZED count as Licensing Missing. Both still let the job finish as Done.
+- Product (VCF/VVF) moved from the version row into the licence card.
+
 ## 1.4.0 — 2027-01-01
 - **Solutions you are licensed for**: pick what to download by licence — VCF/VVF platform, Logs/Networks/HCX,
   VCF Automation & services, VKS, VKR, PAIS, DSM, AVI (Avi Load Balancer, `NSX_ALB`), Live Recovery. Only packages of

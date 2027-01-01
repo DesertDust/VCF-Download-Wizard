@@ -584,7 +584,7 @@ def test_licensing_missing_is_reported_per_package_and_not_as_an_error(client, t
     assert r.status_code == 200, r.text
     wait_job(client, r.json()["job_id"])
     st = client.get(f"/api/jobs/{r.json()['job_id']}").json()
-    assert st["state"] == "succeeded" and st["licensing_only"] is True and "hint" not in st
+    assert st["state"] == "succeeded" and st["done_with_notes"] is True and "hint" not in st
     assert [(p["id"], p["name"]) for p in st["licensing_missing"]] == [(nolic, "VMware Data Services Manager")]
     assert (store / "PROD" / "metadata" / "productVersionCatalog.json").exists()
     inv = client.get("/api/depot/inventory").json()
@@ -599,13 +599,13 @@ def test_packages_downloaded_by_a_failed_job_count_as_downloaded(client, tmp_pat
                       headers=H).json()["job_id"]
     wait_job(client, jid)
     st = client.get(f"/api/jobs/{jid}").json()
-    assert st["licensing_only"] is True
+    assert st["done_with_notes"] is True
     inv = client.get("/api/depot/inventory").json()
     assert nolic in inv["unlicensed_ids"] and nolic not in inv["downloaded_ids"]
 
 
 def test_solutions_catalog(client):
-    sols = client.get("/api/solutions").json()["solutions"]
-    keys = [s["key"] for s in sols]
-    assert {"core", "vks", "vkr", "pais", "dsm", "avi", "other"} <= set(keys)
-    assert "NSX_ALB" in next(s for s in sols if s["key"] == "avi")["components"]
+    cat = client.get("/api/solutions").json()
+    assert {s["key"] for s in cat["solutions"]} >= {"platform", "kubernetes", "vkr", "private_ai", "dsm", "avi", "other"}
+    assert [li["key"] for li in cat["licences"] if li["base"]] == ["vcf", "vvf"]
+    assert cat["components"]["NSX_ALB"] == {"solution": "avi", "licence": "avi"}

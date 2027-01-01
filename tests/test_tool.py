@@ -272,7 +272,7 @@ def test_batch_keeps_going_and_unlicensed_package_is_not_an_error(svc, tmp_path)
     assert st["exit_code"] == 1 and st["state"] == "failed"          # raw result, before the log is looked at
     assert (Path(store) / "PROD" / "metadata" / "productVersionCatalog.json").exists()   # step 2 was not skipped
     st = svc.job_outcome(jid)
-    assert st["state"] == "succeeded" and st["licensing_only"] is True
+    assert st["state"] == "succeeded" and st["done_with_notes"] is True
     assert [(p["id"], p["component"]) for p in st["licensing_missing"]] == [(unlicensed, "DSM")]
     # cached: list_jobs / job_status see the same verdict without re-reading the logs
     assert (Path(svc.workdir) / "jobs" / jid / "result.json").exists()
