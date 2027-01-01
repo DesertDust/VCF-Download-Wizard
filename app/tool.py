@@ -57,9 +57,12 @@ date -u +%Y-%m-%dT%H:%M:%SZ > "$JOB/finished"
 
 
 def _apply_result(st: dict, res: dict) -> None:
+    st["result_v"] = res.get("v", 1)
     st["licensing_missing"] = res.get("licensing_missing") or []
     st["failed_packages"] = res.get("failed_packages") or []
     st["licensing_only"] = bool(res.get("licensing_only"))
+    st["downloaded_ids"] = res.get("downloaded_ids") or []
+    st["failed_steps"] = res.get("failed_steps") or []
     if st["licensing_only"] and st["state"] == "failed":
         st["state"] = "succeeded"      # only unlicensed packages failed: not an error
 
@@ -403,7 +406,7 @@ echo "STARTED=$(cat started 2>/dev/null)"; echo "FINISHED=$(cat finished 2>/dev/
         ("Licensing Missing"). Those are not errors: a job that failed only because of them counts as done.
         Worked out once from the job log + vdt.log and cached in the job folder (result.json)."""
         st = st or self.job_status(jid)
-        if st["state"] not in ("succeeded", "failed") or "licensing_missing" in st:
+        if st["state"] not in ("succeeded", "failed") or st.get("result_v") == licensing.RESULT_VERSION:
             return st
         jdir = self._job_dir(jid)
         try:

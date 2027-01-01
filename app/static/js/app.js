@@ -893,6 +893,9 @@ function jobPanel(jid, { title, onDone, transfer = false } = {}) {
         if (s.state === "succeeded") { bar.firstChild.style.width = "100%"; pctEl.textContent = "100%"; }
         if (s.licensing_missing && s.licensing_missing.length) result.append(licensingCard(s.licensing_missing));
         if (s.state === "failed" && s.failed_packages && s.failed_packages.length) result.append(packagesCard(s.failed_packages));
+        if (s.state === "failed" && s.failed_steps && s.failed_steps.length && !(s.failed_packages && s.failed_packages.length))
+          result.append(alertBox("warn", h("b", { class: "t" }, `Part ${s.failed_steps.join(", ")} did not run or did not finish`),
+            "Older Wizard versions stopped the whole job at the first failing part. Start those parts again from Choose downloads — what is already on disk is skipped."));
         if (s.state !== "succeeded") result.append(hintBox(s.hint || { title: s.state === "cancelled" ? "Cancelled" : "This did not finish",
           fix: "Open the log below to see what happened, fix the cause and try again." }, null));
         if (transfer) xferTick(true);

@@ -590,3 +590,15 @@ def test_licensing_missing_is_reported_per_package_and_not_as_an_error(client, t
     inv = client.get("/api/depot/inventory").json()
     assert inv["unlicensed_ids"] == [nolic]
     assert nolic not in inv["downloaded_ids"] and VC_ID in inv["downloaded_ids"]
+
+
+def test_packages_downloaded_by_a_failed_job_count_as_downloaded(client, tmp_path):
+    ready_for_downloads(client, tmp_path)
+    nolic = "dead0403-0000-4000-8000-000000000403"
+    jid = client.post("/api/downloads/batch", json={"items": [{"type": "artifacts", "ids": [nolic, VC_ID]}]},
+                      headers=H).json()["job_id"]
+    wait_job(client, jid)
+    st = client.get(f"/api/jobs/{jid}").json()
+    assert st["licensing_only"] is True
+    inv = client.get("/api/depot/inventory").json()
+    assert nolic in inv["unlicensed_ids"] and nolic not in inv["downloaded_ids"]

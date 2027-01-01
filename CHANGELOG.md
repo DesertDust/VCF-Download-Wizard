@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3 — 2027-01-01
+- Packages that did download in a job that failed overall (e.g. all VKRs next to refused DSM/Supervisor services)
+  now show as **✓ Downloaded** in Choose downloads instead of being offered again.
+- A job whose later parts were skipped by an older Wizard (ESX patches, metadata) says so, with what to do.
+
 ## 1.3.2 — 2027-01-01
 - **Licensing Missing**: packages Broadcom does not give to your activation code are no longer reported as download
   errors. Each one is listed by name, component and version with a "Licensing Missing" badge. Detected from the depot's

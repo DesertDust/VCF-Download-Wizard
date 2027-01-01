@@ -60,4 +60,15 @@ def test_a_real_error_next_to_licensing_keeps_the_job_failed():
 
 def test_successful_job_has_nothing_to_report():
     r = analyse("Download completed successfully.\n", "", exit_code=0)
-    assert r == {"licensing_missing": [], "failed_packages": [], "failed_steps": [], "licensing_only": False}
+    assert r["licensing_missing"] == r["failed_packages"] == r["failed_steps"] == [] and r["licensing_only"] is False
+
+
+def test_packages_that_did_download_in_a_failed_job_are_known():
+    r = analyse(CONSOLE, VDT, exit_code=1, total_steps=4)
+    todo, _ = parse_tables(CONSOLE)
+    comp = {t["id"]: t["component"] for t in todo}
+    got = [comp[i] for i in r["downloaded_ids"]]
+    assert DSM not in r["downloaded_ids"]
+    _, summary = parse_tables(CONSOLE)
+    assert len(got) == sum(s["status"] in ("SUCCESS", "ALREADY_DOWNLOADED") for s in summary) == 54
+    assert got.count("VKR") == 11                             # every VKR of that run: SUCCESS

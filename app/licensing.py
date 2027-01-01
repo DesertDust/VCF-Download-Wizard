@@ -29,6 +29,8 @@ _OTHER_CAUSE = re.compile(r"timeout|timed out|connection (refused|reset)|no such
 _FORBIDDEN_LINE = re.compile(rf"\bid ({UUID})\b.*(?:Access forbidden|insufficient permission|403 Forbidden)", re.I)
 _VDT_TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d{4})")
 
+RESULT_VERSION = 2            # bump when analyse() learns something new: cached result.json files get redone
+
 # filters used on the VM so only the interesting part of huge logs travels over SSH
 CONSOLE_NOISE = r"Download Progress|Downloading OCI images|still in progress|imgpkg (tag list|describe) failed"
 VDT_FORBIDDEN_GREP = r"for id [0-9a-fA-F-]{36} with error (Access forbidden|.*403 Forbidden)"
@@ -147,6 +149,7 @@ def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_
     todo_all: dict[str, dict] = {}
     licensing: dict[str, dict] = {}
     problems: list[dict] = []
+    downloaded: set[str] = set()
     bad_steps = []
     for n in range(1, total_steps + 1):
         seg = segs.get(n)
@@ -162,6 +165,11 @@ def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_
         for t in todo:
             by_key.setdefault((t["component"], t["version"], t["type"]), t)
             by_key.setdefault((t["component"], t["version"], ""), t)
+        for r in summary:
+            if r["status"] in ("SUCCESS", "ALREADY_DOWNLOADED"):
+                pkg = by_key.get((r["component"], r["version"], r["type"])) or by_key.get((r["component"], r["version"], ""))
+                if pkg:
+                    downloaded.add(pkg["id"])
         failed = [r for r in summary if r["status"] == "FAILED"]
         step_licensing = 0
         for r in failed:
@@ -190,4 +198,5 @@ def analyse(console: str, vdt_lines: str, *, ids: list[str] | None = None, exit_
             licensing[i] = {k: t[k] for k in ("id", "component", "name", "version", "type")}
     lic_list = sorted(licensing.values(), key=lambda e: (e["component"], e["version"]))
     return {"licensing_missing": lic_list, "failed_packages": problems, "failed_steps": bad_steps,
+            "downloaded_ids": sorted(downloaded - set(licensing)), "v": RESULT_VERSION,
             "licensing_only": bool(exit_code not in (None, 0) and lic_list and not bad_steps and not problems)}

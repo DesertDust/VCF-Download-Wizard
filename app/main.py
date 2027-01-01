@@ -791,8 +791,11 @@ true""", timeout=300)
             unlicensed = (unlicensed - set(j.get("ids") or [])) | lic if j.get("state") in ("succeeded", "failed") \
                 else unlicensed
             # only downloads that wrote to THIS folder (jobs before 1.3 did not record it: the file check covers them)
-            if j.get("state") == "succeeded" and (j.get("store") or "").rstrip("/") == store.rstrip("/"):
-                done = (done | set(j.get("ids") or [])) - lic
+            if (j.get("store") or "").rstrip("/") == store.rstrip("/"):
+                if j.get("state") == "succeeded":
+                    done = (done | set(j.get("ids") or [])) - lic
+                else:   # a failed job still downloaded some packages: the summary table says which
+                    done |= set(j.get("downloaded_ids") or [])
         return done, unlicensed
 
     # ---------------------------------------------------------- depot inventory + cleanup of old packages
