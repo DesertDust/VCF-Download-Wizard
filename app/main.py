@@ -24,14 +24,14 @@ from . import __version__, licensing, storage
 from . import depot_inventory as dinv
 from .depot_web import DepotWebConfig, DepotWebError, render_nginx_conf, render_setup_script
 from .profiles import SETTINGS_KEYS, ProfileStore
-from .repo import RepoConfig, RepoError, render_export_script, render_repo_script
+from .repo import RepoConfig, RepoError, render_export_script, render_repo_script, render_setup_sh, setup_sh_path
 from .remote import RemoteError, SSHRemote, scan_host_key
 from .sessions import Session, SessionStore
 from .tool import ToolError, ToolService
 from .vcfdt.builder import BuildError, build_command, build_raw
 from .vcfdt import solutions
 from .vcfdt.catalog import CATALOG, catalog_dict
-from .vcfdt.parsers import explain, strip_ansi
+from .vcfdt.parsers import explain, parse_release_versions, strip_ansi
 
 APP_NAME = "VCF Download Wizard"
 COOKIE = "vcfw_sid"
@@ -118,6 +118,8 @@ class ExportIn(BaseModel):
     source: str
     dest: str
     include_apache: bool = True
+    include_tool: bool = False        # pack the VCF Download Tool into the zip
+    include_setup: bool = True        # save setup .sh next to the zip (and inside it): deploy without the Wizard
 
 
 class RepoIn(BaseModel):
@@ -650,6 +652,23 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
     def catalog():
         return catalog_dict()
 
+    releases_cache: dict = {}
+
+    @app.get("/api/releases")
+    def releases(request: Request):
+        """VCF versions Broadcom offers (`releases list`), newest first. Cached per session for 30 minutes."""
+        s = sess(request)
+        key = (s.host, s.username, s.depot_credential_kind)
+        c = releases_cache.get(key)
+        if c and time.time() - c["t"] < 1800:
+            return {"versions": c["versions"], "cached": True}
+        res = run_or_start(s, CATALOG["releases list"], {}, False, None)
+        versions = parse_release_versions(res.get("output") or "") if res.get("rc") == 0 else []
+        if versions:
+            releases_cache[key] = {"t": time.time(), "versions": versions}
+        return {"versions": versions, "rc": res.get("rc"),
+                "hint": None if versions else (explain(res.get("output") or "") or res.get("hint"))}
+
     @app.get("/api/solutions")
     def solutions_list():
         """Licences (VCF, VVF, add-ons), solutions (what a package is for) and the component -> (solution, licence)
@@ -959,16 +978,28 @@ true""", timeout=300)
     @app.post("/api/export/start")
     def export_start(body: ExportIn, request: Request):
         s = sess(request)
+        tool_root = None
+        if body.include_tool:
+            info = s.tool.info
+            tool_root = (info.root or info.folder) if info else s.settings.get("tool_folder")
+            if not tool_root:
+                raise HTTPException(400, "The VCF Download Tool is not set up on this server - set it up first, "
+                                         "or untick “Include the VCF Download Tool”")
         try:
-            script = render_export_script(body.source.strip(), body.dest.strip(), body.include_apache)
+            setup = render_setup_sh({"script_name": setup_sh_path(body.dest.strip()).rsplit("/", 1)[-1]},
+                                    __version__) if body.include_setup else None
+            script = render_export_script(body.source.strip(), body.dest.strip(), body.include_apache,
+                                          tool_root=tool_root, setup_script=setup)
         except RepoError as exc:
             raise HTTPException(400, str(exc)) from exc
         s.settings["export"] = {"source": body.source.strip(), "dest": body.dest.strip(),
-                                "include_apache": body.include_apache}
+                                "include_apache": body.include_apache, "include_tool": body.include_tool,
+                                "include_setup": body.include_setup}
         save_settings(s)
         audit.info("export host=%s src=%s dest=%s", s.host, body.source, body.dest)
         jid = s.tool.start_script_job(script, title=f"Export {body.source.strip()} as zip", key="export",
-                                      meta={"zip": body.dest.strip()})
+                                      meta={"zip": body.dest.strip(),
+                                            "setup_sh": setup_sh_path(body.dest.strip()) if body.include_setup else None})
         return {"job_id": jid}
 
     def _sudo_mode(s: Session, pw: str | None) -> tuple[str, dict]:
@@ -1011,6 +1042,27 @@ true""", timeout=300)
         jid = s.tool.start_script_job(script, title=f"Set up offline depot {cfg.url}", key="repo", secrets=secrets,
                                       sudo=mode, meta={"url": cfg.url})
         return {"job_id": jid, "url": cfg.url}
+
+    @app.post("/api/repo/script")
+    def repo_script(body: RepoIn, request: Request):
+        """The setup as a standalone .sh (same steps as "Install & publish"), pre-filled with this form, to run
+        with sudo on a server the Wizard cannot reach. Secrets are NOT included: the script asks for the password
+        (or --password-file) and takes --cert/--key files."""
+        sess(request)
+        cfg = RepoConfig(server_name=body.server_name.strip(), ip=body.ip.strip(), web_root=body.web_root.strip(),
+                         mode=body.mode, username=body.username.strip(), port=body.port,
+                         zip_path=(body.zip_path or "").strip() or None)
+        try:
+            cfg.validate()
+        except RepoError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        name = "setup-offline-depot.sh"
+        script = render_setup_sh({"server_name": cfg.server_name, "ip": cfg.ip, "web_root": cfg.web_root,
+                                  "mode": cfg.mode, "username": cfg.username, "port": cfg.port or "",
+                                  "zip_path": cfg.zip_path, "folder_only": not cfg.zip_path, "script_name": name},
+                                 __version__)
+        return Response(script, media_type="text/x-shellscript",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/api/repo/result/{jid}")
     def repo_result(jid: str, request: Request):
@@ -1087,10 +1139,11 @@ true""", timeout=300)
 
     @app.get("/api/fs/download")
     def fs_download(request: Request, path: str):
-        """Stream an export zip from the VM to the browser (zip files only)."""
+        """Stream an export zip (or the setup .sh saved next to it) from the VM to the browser."""
         s = sess(request)
-        if not path.startswith("/") or not path.lower().endswith(".zip") or re.search(r"[\x00-\x1f]", path):
-            raise HTTPException(400, "only .zip exports can be downloaded")
+        if not path.startswith("/") or not path.lower().endswith((".zip", "-setup.sh")) or \
+                re.search(r"[\x00-\x1f]", path):
+            raise HTTPException(400, "only .zip exports and their -setup.sh can be downloaded")
         size = s.remote.run(f"stat -c %s {q(path)}", timeout=20)
         if size.rc != 0:
             raise HTTPException(404, "file not found")
@@ -1104,7 +1157,8 @@ true""", timeout=300)
                 off += len(b)
                 yield b
         fname = path.rsplit("/", 1)[1]
-        return StreamingResponse(gen(), media_type="application/zip",
+        return StreamingResponse(gen(), media_type="application/zip" if path.lower().endswith(".zip") else
+                                 "text/x-shellscript",
                                  headers={"Content-Disposition": f'attachment; filename="{fname}"',
                                           "Content-Length": size.out.strip()})
 

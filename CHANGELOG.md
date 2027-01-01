@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0 — 2027-01-01
+- **Fix: the version picker was empty.** `releases list` prints the versions as plain lines, not as a table, so the
+  Wizard found none and fell back to a text box. New `GET /api/releases` reads both forms, sorts newest first and
+  caches the answer for 30 minutes. If Broadcom cannot be asked, the picker says why and offers “Try again”.
+- **Export: include the VCF Download Tool** (optional). Packs the tool's original .tar.gz when it is next to the tool,
+  otherwise the tool folder without its logs, under `_vcfw/vcf-download-tool/` — never unpacked into the depot.
+- **Deploy from a .sh, without the Wizard.** Export can save `<zip>-setup.sh` next to the zip (and a copy inside it);
+  the “Set up the web server” page has “Download as .sh”, pre-filled with the form. `sudo bash …-setup.sh` asks for
+  what is missing (or takes `--zip --server-name --ip --mode --user --password-file --port --cert --key --tool-dir
+  --yes`; `--dry-run` prints the steps). It runs exactly the same setup as “Install & publish” (the setup code travels
+  inside the script). Passwords and keys are never written into the script.
+
 ## 1.5.1 — 2027-01-01
 - **Versions is a multi-select dropdown**, sorted newest first by version number (9.1.10.0 above 9.1.2.0), newest
   marked. Quick picks: Newest, Newest of each minor, None. Several versions are listed in one go and merged: a package

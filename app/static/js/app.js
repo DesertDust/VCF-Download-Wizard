@@ -93,6 +93,7 @@ const sortVersions = (xs) => [...new Set(xs)].sort(cmpVersionDesc);
 // Returns the element; el.value() -> selected values in option order, el.setOptions(opts, selected).
 function multiDropdown({ options = [], selected = [], placeholder = "Pick…", label = "", onChange = () => {}, quick = [] }) {
   let opts = options; let sel = new Set(selected);
+  if (typeof onChange !== "function") onChange = () => {};
   const summaryText = h("span", { class: "mdrop-text" });
   const summary = h("summary", { "aria-label": label }, summaryText, h("span", { class: "mdrop-caret" }, "▾"));
   const list = h("div", { class: "mdrop-list", role: "listbox", "aria-multiselectable": "true" });
@@ -679,13 +680,10 @@ const KINDS = [
 async function loadReleases() {
   if (state.releases) return state.releases;
   try {
-    const r = await api("POST", "/api/run", { command: "releases list", values: {} });
-    const vers = new Set();
-    const t = r.table || { columns: [], rows: [] };
-    const vcol = t.columns.find(c => /version/i.test(c));
-    t.rows.forEach(row => { const v = String((vcol ? row[vcol] : "") || "").trim(); if (/^\d+\.\d+\.\d+(\.\d+)?$/.test(v)) vers.add(v); });
-    state.releases = sortVersions([...vers]);
-  } catch (_) { state.releases = []; }
+    const r = await api("GET", "/api/releases");
+    state.releases = sortVersions(r.versions || []);
+    if (!state.releases.length) { state.releasesHint = r.hint; const x = state.releases; state.releases = null; return x; }   // retry next time
+  } catch (e) { state.releasesHint = { title: e.message }; return []; }
   return state.releases;
 }
 async function loadInventory() {
@@ -754,15 +752,28 @@ async function viewChoose() {
     onChange: (v) => { sel.versions = v; persist(); } });
   const verTxt = h("input", { placeholder: "e.g. 9.1.2.0, 9.1.1.0", value: sel.versions.join(", "), hidden: true, "aria-label": "Versions" });
   const verList = () => verTxt.hidden ? verSel.value() : sortVersions(verTxt.value.split(/[\s,;]+/).filter(Boolean));
-  loadReleases().then(list => {
-    if (!list.length) { verSel.hidden = true; verTxt.hidden = false; return; }
-    const pick = sel.versions.filter(v => list.includes(v));
-    verSel.setOptions(list.map((v, i) => ({ value: v, note: i === 0 ? "newest" : "" })), pick.length ? pick : [list[0]]);
-    sel.versions = verSel.value();
-  });
+  const verNote = h("div", { class: "hint" });
+  function fillVersions() {
+    clear(verNote); verSel.hidden = false; verTxt.hidden = true;
+    verSel.setOptions([], []); verSel.querySelector(".mdrop-text").textContent = "Loading versions from Broadcom…";
+    return loadReleases().then(list => {
+      if (!list.length) {
+        verSel.hidden = true; verTxt.hidden = false;
+        const retry = h("button", { type: "button", class: "btn small ghost" }, "Try again");
+        retry.addEventListener("click", () => fillVersions());
+        const why = state.releasesHint && (state.releasesHint.title || state.releasesHint.text);
+        verNote.append(`Could not get the version list from Broadcom${why ? ": " + why : ""}. Type the versions, or `, retry);
+        return;
+      }
+      const pick = sel.versions.filter(v => list.includes(v));
+      verSel.setOptions(list.map((v, i) => ({ value: v, note: i === 0 ? "newest" : "" })), pick.length ? pick : [list[0]]);
+      sel.versions = verSel.value(); persist();
+    });
+  }
+  fillVersions();
   const autoCb = h("input", { type: "checkbox", checked: sel.auto });
   const autoRow = h("label", { class: "check" }, autoCb, h("span", {}, h("b", {}, "Installation: only what the VCF Installer needs"), h("br"), h("span", { class: "muted small-text" }, "Recommended. Optional components can be added later.")));
-  const productRow = h("div", { class: "row" }, field("Versions", h("div", {}, verSel, verTxt), "Tick several to get e.g. the release you run and the one you upgrade to. Packages shared by them are listed once."));
+  const productRow = h("div", { class: "row" }, field("Versions", h("div", {}, verSel, verTxt, verNote), "Tick several to get e.g. the release you run and the one you upgrade to. Packages shared by them are listed once."));
   const lists = h("div");
   const summary = h("div");
   const results = {};   // kind -> { rows, selected:Set }
@@ -1184,6 +1195,12 @@ async function viewExport() {
   const destDir = h("input", { hidden: true });
   const destPicker = folderPicker(destDir, { dirsOnly: true, onChange: (d) => { const name = (dest.value.split("/").pop() || `vcf-depot-${today()}.zip`); dest.value = d.replace(/\/$/, "") + "/" + name; space.setPath(dirOfDest()); } });   // only called on click, after space exists
   const withApache = h("input", { type: "checkbox", checked: ex.include_apache !== false });
+  const withTool = h("input", { type: "checkbox", checked: !!ex.include_tool });
+  const withSetup = h("input", { type: "checkbox", checked: ex.include_setup !== false });
+  const toolInfo = h("span", { class: "muted small-text" }, "Adds the VCF Download Tool (about 500 MB) so it can be used on the other side too. It is not unpacked into the depot.");
+  const t = S().tool;
+  if (t && (t.root || t.folder)) toolInfo.textContent = `Adds the VCF Download Tool ${t.version || ""} from ${t.root || t.folder} (about 500 MB; the original .tar.gz when it is there). On the other side the setup script can unpack it with --tool-dir. It is not put into the depot.`;
+  else { withTool.disabled = true; withTool.checked = false; toolInfo.textContent = "Set up the VCF Download Tool on this server first (Download → Download tool)."; }
   const dirOfDest = () => dest.value.trim().replace(/\/[^/]*$/, "") || "/";
   const space = storageWidget(dirOfDest());
   dest.addEventListener("input", () => space.setPath(dirOfDest()));
@@ -1201,15 +1218,20 @@ async function viewExport() {
   const start = h("button", { class: "btn big" }, "Create the zip");
   start.addEventListener("click", () => quiet(busy(start, async () => {
     if (!/\.zip$/i.test(dest.value.trim())) throw new Error("The file name must end with .zip");
-    const r = await api("POST", "/api/export/start", { source: src.value.trim(), dest: dest.value.trim(), include_apache: withApache.checked });
-    state.session.settings.export = { source: src.value.trim(), dest: dest.value.trim(), include_apache: withApache.checked };
+    const opts = { source: src.value.trim(), dest: dest.value.trim(), include_apache: withApache.checked, include_tool: withTool.checked, include_setup: withSetup.checked };
+    const r = await api("POST", "/api/export/start", opts);
+    state.session.settings.export = opts;
     saveUi({ job_export: r.job_id }); go("exportrun");
   }, "Starting…")));
   m.append(card(h("div", { class: "row" }, field("Folder to export", src, "Usually your download folder, e.g. /var/www/html"), srcPicker.button), srcPicker.box, info),
     space,
     card(h("div", { class: "row" }, field("Save the zip as", dest, "On this server"), destPicker.button), destPicker.box,
       h("label", { class: "check" }, withApache, h("span", {}, h("b", {}, "Include Apache for an offline install"), h("br"),
-        h("span", { class: "muted small-text" }, "Adds the Apache packages (about 50 MB) so the air-gapped server can install the web server without internet. Works when both servers run the same Ubuntu/Debian release.")))),
+        h("span", { class: "muted small-text" }, "Adds the Apache packages (about 50 MB) so the air-gapped server can install the web server without internet. Works when both servers run the same Ubuntu/Debian release."))),
+      h("label", { class: "check" }, withTool, h("span", {}, h("b", {}, "Include the VCF Download Tool"), h("br"), toolInfo)),
+      h("label", { class: "check" }, withSetup, h("span", {}, h("b", {}, "Include a setup script (.sh) to deploy without the Wizard"), h("br"),
+        h("span", { class: "muted small-text" }, "Saves ", h("code", {}, "…-setup.sh"), " next to the zip (and a copy inside it). On the air-gapped server run ", h("code", {}, "sudo bash vcf-depot-…-setup.sh"),
+          " next to the zip: it installs Apache and publishes the depot — same steps as “Set up an offline repository”, no Wizard needed.")))),
     footer({ back: "server", primary: start }));
   sizes();
 }
@@ -1220,16 +1242,22 @@ async function viewExportRun() {
   const after = h("div");
   m.append(jobPanel(id, { title: job ? job.title : "Export", onDone: (s, text, result) => {
     const zp = (text.match(/EXPORT_ZIP=(.+)/) || [])[1] || (job && job.zip);
+    const sh = (text.match(/SETUP_SH=(.+)/) || [])[1];
+    const shName = sh ? sh.split("/").pop() : "";
     const bytes = +((text.match(/EXPORT_BYTES=(\d+)/) || [])[1] || 0);
     if (s.state === "succeeded" && zp) {
       result.append(h("div", { class: "card ok" }, h("div", { class: "card-title" }, h("span", { class: "tick" }, "✓"), "Your zip is ready"),
         h("dl", { class: "kv" }, h("dt", {}, "File"), h("dd", { class: "mono" }, zp, " ", h("button", { class: "btn small ghost", onclick: () => copy(zp) }, "Copy")),
-          h("dt", {}, "Size"), h("dd", {}, fmtBytes(bytes))),
-        h("div", { class: "row" }, h("a", { class: "btn ghost", href: "/api/fs/download?path=" + encodeURIComponent(zp) }, "Download to this computer")),
-        h("p", { class: "muted small-text" }, "For large depots, copying straight from the server is faster: ", h("code", {}, `scp ${S().username}@${S().host}:${zp} .`)),
+          h("dt", {}, "Size"), h("dd", {}, fmtBytes(bytes)),
+          sh ? h("dt", {}, "Setup script") : null, sh ? h("dd", { class: "mono" }, sh) : null),
+        h("div", { class: "row" }, h("a", { class: "btn ghost", href: "/api/fs/download?path=" + encodeURIComponent(zp) }, "Download the zip"),
+          sh ? h("a", { class: "btn ghost", href: "/api/fs/download?path=" + encodeURIComponent(sh) }, "Download the setup script") : null),
+        h("p", { class: "muted small-text" }, "For large depots, copying straight from the server is faster: ", h("code", {}, `scp ${S().username}@${S().host}:${zp}${sh ? " " + S().username + "@" + S().host + ":" + sh : ""} .`)),
         h("h3", {}, "Next, on the air-gapped side"),
-        h("ol", { class: "steps" }, h("li", {}, "Copy the zip to the air-gapped server (or upload it in the wizard)."),
-          h("li", {}, "Open this wizard, choose ", h("b", {}, "Set up an offline repository"), " and pick that server."))));
+        sh ? h("p", {}, h("b", {}, "With the Wizard"), " or ", h("b", {}, "without it"), ":") : null,
+        h("ol", { class: "steps" }, h("li", {}, "Copy the zip", sh ? " and the setup script" : "", " to the air-gapped server (same folder)."),
+          h("li", {}, "Open this wizard, choose ", h("b", {}, "Set up an offline repository"), " and pick that server",
+            sh ? h("span", {}, " — or, on that server, run ", h("code", {}, `sudo bash ${shName}`), " and answer its questions (", h("code", {}, `bash ${shName} --help`), " lists the options for an unattended run).") : ".")))); 
     }
     clear(after).append(footer({ back: "export", primary: s.state === "succeeded" ? h("button", { class: "btn big", onclick: () => { setMode("repo"); go("server"); } }, "Set up the repository →") : null }));
   } }), after, historyBox(others, "job_export"));
@@ -1327,6 +1355,18 @@ async function viewWebServer() {
     const r = await api("POST", "/api/repo/start", { ...body(true), basic_password: pw.value || "preview" });
     clear(out).append(h("details", { class: "raw", open: true }, h("summary", {}, "Setup script (runs with sudo)"), h("pre", { class: "out" }, r.script)));
   })));
+  const dlSh = h("button", { class: "btn ghost" }, "Download as .sh");
+  dlSh.title = "The same setup as a script to run yourself with sudo — e.g. on a server the Wizard cannot reach. Passwords and keys are not in it; it asks for them.";
+  dlSh.addEventListener("click", () => quiet(busy(dlSh, async () => {
+    const res = await fetch("/api/repo/script", { method: "POST", headers: { "Content-Type": "application/json", "X-Wizard": "1" }, body: JSON.stringify(body(true)) });
+    if (!res.ok) { let msg = res.statusText; try { msg = (await res.json()).detail || msg; } catch (_) {} throw new Error(msg); }
+    const url = URL.createObjectURL(await res.blob());
+    const a = h("a", { href: url, download: "setup-offline-depot.sh" }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    clear(out).append(alertBox("info", h("b", { class: "t" }, "setup-offline-depot.sh downloaded"),
+      "Copy it to the server", rs.kind === "folder" ? "" : " (same folder as the zip)", " and run ", h("code", {}, "sudo bash setup-offline-depot.sh"),
+      ". It is filled in with this page; it asks for the password for VCF (or use ", h("code", {}, "--password-file"), "). ", h("code", {}, "--help"), " lists all options, ", h("code", {}, "--dry-run"), " shows the steps without changing anything."));
+  })));
   const go1 = h("button", { class: "btn big" }, "Install & publish");
   go1.addEventListener("click", () => quiet(busy(go1, async () => {
     if (mode === "https-basic" && !pw.value) throw new Error("Choose a password for VCF");
@@ -1353,7 +1393,7 @@ async function viewWebServer() {
       h("div", { class: "row" }, h("div", { class: "field small" }, h("label", {}, "Port"), port)),
       h("div", { class: "row" }, field("Certificate (PEM)", cert), field("Private key (PEM)", key)),
       h("label", { class: "check" }, regen, h("span", {}, "Create a new self-signed certificate"))),
-    out, footer({ back: "source", secondary: preview, primary: go1 }));
+    out, footer({ back: "source", secondary: h("span", { class: "row", style: "gap:8px" }, preview, dlSh), primary: go1 }));
 }
 
 // ================================================================== repo: publish

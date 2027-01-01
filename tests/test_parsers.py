@@ -68,6 +68,18 @@ def test_parse_help_subcommands():
     assert "configuration" in h["commands"]
 
 
+def test_release_versions_real_912_output_newest_first():
+    from app.vcfdt.parsers import parse_release_versions
+    out = ("*********Welcome to VCF Download Tool***********\nVersion: 9.1.2.0.25936684\nValidating depot credentials.\n"
+           "Depot credentials are valid.\nDownloading unified release manifest file.\n"
+           "Successfully downloaded unified release manifest file.\n9.1.2.0\n9.0.1.0\n9.1.10.0\n5.2.1.0\n4.5.2.0\n9.1.1.0\n\n"
+           "Log file: /home/ubuntu/VCF-Download/log/vdt.log\n")
+    assert parse_release_versions(out) == ["9.1.10.0", "9.1.2.0", "9.1.1.0", "9.0.1.0", "5.2.1.0", "4.5.2.0"]
+    table = "-----\nVersion  | Release Date | Name\n-----\n9.1.2.0  | 11/24/2026   | VCF\n9.1.1.0  | 09/30/2026   | VCF\n-----\n"
+    assert parse_release_versions(table) == ["9.1.2.0", "9.1.1.0"]
+    assert parse_release_versions("ERROR: Authentication failed") == []
+
+
 def test_parse_version():
     assert parse_version(ESX_HELP) == "9.1.1.0200.25801073"
     assert parse_version("VCF Download Tool 9.0.1.0.24962180\n") == "9.0.1.0.24962180"

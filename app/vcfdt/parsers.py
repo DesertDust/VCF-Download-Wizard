@@ -30,6 +30,29 @@ def parse_version(text: str) -> str | None:
     return m.group(1) if m else None
 
 
+_REL_LINE = re.compile(r"^\s*(\d+\.\d+\.\d+(?:\.\d+)?)\s*$")
+
+
+def version_key(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else -1 for x in re.split(r"[.\-+]", v))
+
+
+def parse_release_versions(text: str) -> list[str]:
+    """VCF versions printed by `releases list` (no --vcf-version), newest first.
+
+    The tool prints them as bare lines after "Successfully downloaded unified release manifest file." (9.0-9.1):
+        9.1.2.0
+        9.1.1.0
+    Older/newer builds may print a table with a Version column; both are read."""
+    text = strip_ansi(text)
+    vers = {m.group(1) for line in text.splitlines() if (m := _REL_LINE.match(line))}
+    t = parse_table(text)
+    col = next((c for c in t["columns"] if re.fullmatch(r"(?i)(vcf\s*)?(release\s*)?version", c.strip())), None)
+    if col:
+        vers |= {str(r.get(col, "")).strip() for r in t["rows"] if _REL_LINE.match(str(r.get(col, "")))}
+    return sorted(vers, key=version_key, reverse=True)
+
+
 def parse_depot_id(text: str) -> str | None:
     """Real 9.1.2: '... use this Software depot ID: <uuid>'. Only an ID-shaped token (UUID or
     dash-separated groups) is accepted - never a plain word from a prompt."""

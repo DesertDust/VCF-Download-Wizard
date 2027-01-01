@@ -188,6 +188,38 @@ def test_raw_run_autofills_session_activation_code(client):
     assert "GOOD-CODE" not in r.text
 
 
+def test_releases_are_read_from_the_plain_version_lines(client):
+    login(client)
+    client.post("/api/tool/locate", json={"folder": str(FAKE_ROOT)}, headers=H)
+    client.post("/api/auth/credentials", json={"kind": "activation", "value": "GOOD-CODE"}, headers=H)
+    r = client.get("/api/releases").json()
+    assert r["versions"] == ["9.1.2.0", "9.1.1.0", "9.0.1.0"]
+    assert client.get("/api/releases").json()["cached"] is True
+
+
+def test_repo_setup_as_sh_is_prefilled_and_has_no_secrets(client):
+    login(client)
+    body = {"server_name": "depot.lab.local", "ip": "10.0.0.5", "web_root": "/srv/depot", "mode": "https-basic",
+            "username": "vcf", "zip_path": "/data/vcf-depot.zip", "basic_password": "TopSecret1", "dry_run": True}
+    r = client.post("/api/repo/script", json=body, headers=H)
+    assert r.status_code == 200 and "setup-offline-depot.sh" in r.headers["content-disposition"]
+    assert "\nSERVER_NAME=depot.lab.local\n" in r.text and "\nZIP=/data/vcf-depot.zip\n" in r.text
+    assert "TopSecret1" not in r.text
+    assert client.post("/api/repo/script", json={**body, "ip": "nope"}, headers=H).status_code == 400
+
+
+def test_export_with_tool_needs_the_tool_and_only_setup_scripts_are_downloadable(client, tmp_path):
+    login(client)
+    r = client.post("/api/export/start", json={"source": "/var/www/html", "dest": str(tmp_path / "x.zip"),
+                                               "include_tool": True}, headers=H)
+    assert r.status_code == 400 and "Download Tool" in r.json()["detail"]
+    assert client.get("/api/fs/download", params={"path": "/etc/shadow.sh"}).status_code == 400
+    sh = tmp_path / "x-setup.sh"
+    sh.write_text("#!/bin/bash\necho hi\n")
+    r = client.get("/api/fs/download", params={"path": str(sh)})
+    assert r.status_code == 200 and r.text.startswith("#!/bin/bash")
+
+
 def test_depot_web_preview(client):
     login(client)
     r = client.post("/api/depot-web/preview", json={"server_name": "depot.lab", "ip": "10.0.0.5",
