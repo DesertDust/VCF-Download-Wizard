@@ -572,3 +572,21 @@ def test_expected_bytes_must_be_sane(client, tmp_path):
     _ready(client, tmp_path, [])
     r = client.post("/api/downloads/batch", json={"items": [{"type": "metadata"}], "expected_bytes": -5}, headers=H)
     assert r.status_code == 422
+
+
+def test_licensing_missing_is_reported_per_package_and_not_as_an_error(client, tmp_path):
+    """Broadcom refuses one package (403): ESX/metadata still run, the job is done, the package is shown as
+    Licensing Missing - on the job and on the next 'choose downloads' list (not downloaded, not preselected)."""
+    store = ready_for_downloads(client, tmp_path)
+    nolic = "dead0403-0000-4000-8000-000000000403"
+    r = client.post("/api/downloads/batch", json={"items": [
+        {"type": "artifacts", "ids": [nolic]}, {"type": "binaries", "ids": [VC_ID]}, {"type": "metadata"}]}, headers=H)
+    assert r.status_code == 200, r.text
+    wait_job(client, r.json()["job_id"])
+    st = client.get(f"/api/jobs/{r.json()['job_id']}").json()
+    assert st["state"] == "succeeded" and st["licensing_only"] is True and "hint" not in st
+    assert [(p["id"], p["name"]) for p in st["licensing_missing"]] == [(nolic, "VMware Data Services Manager")]
+    assert (store / "PROD" / "metadata" / "productVersionCatalog.json").exists()
+    inv = client.get("/api/depot/inventory").json()
+    assert inv["unlicensed_ids"] == [nolic]
+    assert nolic not in inv["downloaded_ids"] and VC_ID in inv["downloaded_ids"]

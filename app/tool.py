@@ -8,6 +8,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 
+from . import licensing
 from .vcfdt.builder import BuiltCommand
 from .vcfdt.parsers import parse_depot_id, parse_help, parse_registration_url, parse_table, parse_version, strip_ansi
 
@@ -53,6 +54,14 @@ RC=$?
 echo "$RC" > "$JOB/exit_code"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$JOB/finished"
 """
+
+
+def _apply_result(st: dict, res: dict) -> None:
+    st["licensing_missing"] = res.get("licensing_missing") or []
+    st["failed_packages"] = res.get("failed_packages") or []
+    st["licensing_only"] = bool(res.get("licensing_only"))
+    if st["licensing_only"] and st["state"] == "failed":
+        st["state"] = "succeeded"      # only unlicensed packages failed: not an error
 
 
 class ToolService:
@@ -290,8 +299,12 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
         return jid
 
     def start_job(self, built: BuiltCommand | list[BuiltCommand], title: str, key: str = "",
-                  meta: dict | None = None) -> str:
-        """Run one tool command - or several in order (stops at the first failure) - detached on the VM."""
+                  meta: dict | None = None, keep_going: bool = False) -> str:
+        """Run one tool command - or several in order - detached on the VM.
+
+        Several steps stop at the first failure, unless keep_going: then every step runs (independent downloads,
+        e.g. ESX patches must not be skipped because Broadcom refused one artifact), each step's exit code is
+        written to $JOB/step_rc and the job's exit code is the first non-zero one."""
         info = self._require()
         self.ensure_ceip()
         steps = built if isinstance(built, list) else [built]
@@ -307,11 +320,15 @@ command -v tmux >/dev/null && echo TMUX=yes || echo TMUX=no
             parts = []
             for i, f in enumerate(finals, 1):
                 banner = f"===== Step {i} of {len(finals)}: {f.display}"
-                parts.append(f"echo {q(banner)} && ./vcf-download-tool {shlex.join(f.argv)}")
-            command = "( " + " && ".join(parts) + " )"
+                run = f"echo {q(banner)} && ./vcf-download-tool {shlex.join(f.argv)}"
+                parts.append(f'{run}; r=$?; echo "{i} $r" >> "$JOB/step_rc"; [ "$RC" = 0 ] && RC=$r'
+                             if keep_going else run)
+            command = ("( RC=0; " + "; ".join(parts) + '; exit "$RC" )') if keep_going else \
+                "( " + " && ".join(parts) + " )"
             first = "".join(f"# step {i}: {f.display}\n" for i, f in enumerate(finals, 1))
         m = {"id": jid, "title": title, "key": key, "display": " ; ".join(f.display for f in finals),
-             "created": time.time(), "bin_dir": info.bin_dir, "tool_version": info.version, **(meta or {})}
+             "created": time.time(), "bin_dir": info.bin_dir, "tool_version": info.version, "steps": len(finals),
+             "keep_going": keep_going, **(meta or {})}
         return self._launch(jid, jdir, m, info.bin_dir, command, first)
 
     def start_script_job(self, script: str, title: str, key: str = "script", secrets: dict[str, str] | None = None,
@@ -353,6 +370,7 @@ ec=$(cat exit_code 2>/dev/null); st=$(cat state 2>/dev/null)
 echo "PID=$pid"; echo "EC=$ec"; echo "ST=$st"; echo "ALIVE=$alive"
 echo "SIZE=$(stat -c %s output.log 2>/dev/null || echo 0)"
 echo "STARTED=$(cat started 2>/dev/null)"; echo "FINISHED=$(cat finished 2>/dev/null)"
+[ -f result.json ] && echo "RESULT=$(tr -d '\\n' < result.json)"
 """, timeout=30)
         if r.out.strip() == "MISSING":
             raise ToolError("job not found")
@@ -370,9 +388,51 @@ echo "STARTED=$(cat started 2>/dev/null)"; echo "FINISHED=$(cat finished 2>/dev/
             state = "lost"
             # wrapper died without its EXIT trap (SIGKILL/OOM/reboot): make sure no secret stays behind
             self._sh(f"rm -rf {q(jdir)}/secrets", timeout=20)
-        return {"id": jid, "state": state, "exit_code": int(ec) if ec.lstrip("-").isdigit() else None,
-                "log_size": int(kv.get("SIZE") or 0), "started": kv.get("STARTED") or None,
-                "finished": kv.get("FINISHED") or None}
+        out = {"id": jid, "state": state, "exit_code": int(ec) if ec.lstrip("-").isdigit() else None,
+               "log_size": int(kv.get("SIZE") or 0), "started": kv.get("STARTED") or None,
+               "finished": kv.get("FINISHED") or None}
+        if kv.get("RESULT"):
+            try:
+                _apply_result(out, json.loads(kv["RESULT"]))
+            except json.JSONDecodeError:
+                pass
+        return out
+
+    def job_outcome(self, jid: str, st: dict | None = None) -> dict:
+        """Status of a job plus, for finished downloads, which packages Broadcom does not license to this account
+        ("Licensing Missing"). Those are not errors: a job that failed only because of them counts as done.
+        Worked out once from the job log + vdt.log and cached in the job folder (result.json)."""
+        st = st or self.job_status(jid)
+        if st["state"] not in ("succeeded", "failed") or "licensing_missing" in st:
+            return st
+        jdir = self._job_dir(jid)
+        try:
+            meta = self.job_meta(jid)
+        except ToolError:
+            return st
+        if not re.search(r"download|binaries|artifacts|esx|metadata", meta.get("key") or "") or not meta.get("bin_dir"):
+            return st
+        log_dir = meta["bin_dir"].rstrip("/").rsplit("/", 1)[0] + "/log"
+        r = self._sh(f"""cd {q(jdir)} 2>/dev/null || exit 0
+echo '@@CONSOLE'; grep -avE {q(licensing.CONSOLE_NOISE)} output.log 2>/dev/null | tail -c 4000000
+echo '@@STEPRC'; cat step_rc 2>/dev/null
+echo '@@VDT'
+for f in {q(log_dir)}/vdt.*.tar.gz; do [ -f "$f" ] && [ "$f" -nt started ] && tar -xzOf "$f" 2>/dev/null | grep -ahE {q(licensing.VDT_FORBIDDEN_GREP)}; done
+grep -ahE {q(licensing.VDT_FORBIDDEN_GREP)} {q(log_dir)}/vdt.log 2>/dev/null
+true""", timeout=180)
+        parts = re.split(r"^@@(CONSOLE|STEPRC|VDT)\n?", r.out, flags=re.M)
+        sec = dict(zip(parts[1::2], parts[2::2]))
+        step_rc = {}
+        for line in sec.get("STEPRC", "").splitlines():
+            a = line.split()
+            if len(a) == 2 and a[0].isdigit() and a[1].lstrip("-").isdigit():
+                step_rc[int(a[0])] = int(a[1])
+        res = licensing.analyse(sec.get("CONSOLE", ""), sec.get("VDT", ""), ids=meta.get("ids"),
+                                exit_code=st.get("exit_code"), step_rc=step_rc, total_steps=int(meta.get("steps") or 1),
+                                started=st.get("started"))
+        self.remote.write_file(f"{jdir}/result.json", json.dumps(res) + "\n", 0o600)
+        _apply_result(st, res)
+        return st
 
     def job_log(self, jid: str, offset: int = 0, limit: int = 256 * 1024) -> dict:
         jdir = self._job_dir(jid)

@@ -77,6 +77,25 @@ def opt(args, name):
     return None
 
 
+UNLICENSED = "dead0403-0000-4000-8000-000000000403"
+UNLICENSED_RUN = f"""Artifacts to be downloaded:
+-------------------------------------------------------------------------------------------
+ID                                   | Component | Component Full Name          | Version          | Size*    | Release Date | Type
+-------------------------------------------------------------------------------------------
+{UNLICENSED} | DSM       | VMware Data Services Manager | 9.1.2.0.25920607 | 30.7 GiB | 11/24/2026   | INSTALL
+-------------------------------------------------------------------------------------------
+1 elements
+-------------------------------------------------------------------------------------------
+Artifacts Download Summary:
+-------------------------------------------------------------------------------------------
+Component | Component Full Name          | Version          | Type    | OCI Image Count | Status
+-------------------------------------------------------------------------------------------
+DSM       | VMware Data Services Manager | 9.1.2.0.25920607 | INSTALL | 0               | FAILED
+-------------------------------------------------------------------------------------------
+0 CANCELLED | 0 SUCCESS | 1 FAILED | 0 ALREADY_DOWNLOADED
+ERROR: Binaries 1 out of 1 failed to download."""
+
+
 def need_auth(args):
     for n in ("--depot-download-activation-code-file", "--depot-download-token-file"):
         p = opt(args, n)
@@ -167,7 +186,7 @@ def main(argv):
         open(os.path.join(store, "PROD", "metadata", "productVersionCatalog.json"), "w").write("{}")
         print("Metadata download completed successfully.")
         return 0
-    if cmd == "binaries download":
+    if cmd in ("binaries download", "artifacts download"):
         need_auth(argv)
         store = opt(argv, "--depot-store") or opt(argv, "-d")
         steps = int(os.environ.get("FAKE_STEPS", "3"))
@@ -177,6 +196,14 @@ def main(argv):
         os.makedirs(os.path.join(store, "PROD", "COMP"), exist_ok=True)
         open(os.path.join(store, "PROD", "COMP", "bundle.tar"), "w").write("x")
         ids = opt(argv, "--id") or ""
+        if UNLICENSED in ids:   # real 9.1.2: Broadcom answers 403 for a package the activation code is not entitled to
+            print(UNLICENSED_RUN)
+            os.makedirs(os.path.join(ROOT, "log"), exist_ok=True)
+            with open(os.path.join(ROOT, "log", "vdt.log"), "a") as f:
+                f.write(time.strftime("%Y-%m-%dT%H:%M:%S.000%z") + " [vcfdt-exec-1] ERROR [DownloadUtil]  Failed to download "
+                        f"binaries for id {UNLICENSED} with error Access forbidden: insufficient permission to access the "
+                        "depot. Depot Error: 403 Forbidden HTTP/1.1. See https://knowledge.broadcom.com/external/article/442397\n")
+            return 1
         if "0b1c6f3e-1111-4c1d-9f00-aaaaaaaaaaaa" in ids:
             os.makedirs(os.path.join(store, "PROD", "COMP", "VCENTER"), exist_ok=True)
             open(os.path.join(store, "PROD", "COMP", "VCENTER", "VMware-VCSA-all-9.1.2.0100-26005978.iso"), "w").write("x")

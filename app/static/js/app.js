@@ -645,6 +645,7 @@ function isDownloaded(row, inv) {
   const build = ((row._version || "").match(/(\d{6,})$/) || [])[1];
   return !!(comp && build && comp.files.some(f => f.includes(build)));
 }
+function isUnlicensed(id, inv) { return !!(inv && inv.unlicensed_ids && inv.unlicensed_ids.includes(id)); }
 function inventoryCard(inv) {
   if (!inv || !inv.exists) return card(h("div", { class: "card-title" }, "Already downloaded"), h("p", { class: "muted" }, "Nothing yet — the download folder is empty."));
   const rows = inv.components.map(c => h("tr", {}, h("td", {}, c.name), h("td", {}, String(c.files.length)), h("td", {}, fmtBytes(c.bytes)),
@@ -756,10 +757,12 @@ async function viewChoose() {
       if (r.error) { lists.append(h("h3", {}, kd.title), hintBox(r.error.hint, r.error.output)); continue; }
       if (!r.rows.length) { lists.append(h("h3", {}, kd.title), alertBox("info", "Nothing available for this version and product.")); continue; }
       const have = r.rows.filter(x => x._have).length;
-      lists.append(h("h3", {}, `${kd.title} — ${r.rows.length} available` + (have ? `, ${have} already downloaded` : "")),
+      const nolic = r.rows.filter(x => !x._have && isUnlicensed(x._id, state.inventory)).length;
+      lists.append(h("h3", {}, `${kd.title} — ${r.rows.length} available` + (have ? `, ${have} already downloaded` : "") + (nolic ? `, ${nolic} Licensing Missing` : "")),
         renderTable(r.table, { selectable: true, idCol: r.idKey, preselect: [...r.selected],
-          rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : "",
-          extraCol: { title: "", cell: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? h("span", { class: "badge have" }, "✓ Downloaded") : "" },
+          rowClass: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? "have" : (isUnlicensed(row[r.idKey], state.inventory) ? "nolicense" : ""),
+          extraCol: { title: "", cell: (row) => isDownloaded({ _id: row[r.idKey], _component: row[r.compKey], _version: row[r.verKey] }, state.inventory) ? h("span", { class: "badge have" }, "✓ Downloaded")
+            : isUnlicensed(row[r.idKey], state.inventory) ? h("span", { class: "badge nolicense", title: "Broadcom refused this package to your activation code on the last try" }, "Licensing Missing") : "" },
           onSelect: (ids) => { r.selected = new Set(ids); updateSummary(); } }));
     }
   }
@@ -782,7 +785,8 @@ async function viewChoose() {
       const sizeKey = t.columns.find(c => /size/i.test(c));
       const rows = t.rows.map(x => ({ _id: x[idKey], _component: x[compKey], _version: x[verKey], _size: sizeKey ? x[sizeKey] : "" }));
       rows.forEach(x => { x._have = isDownloaded(x, state.inventory); });
-      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have).map(x => x._id)) };
+      // not preselected: already downloaded, or refused last time for lack of licence (tick to try again)
+      results[k] = { table: t, rows, idKey, compKey, verKey, selected: new Set(rows.filter(x => x._id && !x._have && !isUnlicensed(x._id, state.inventory)).map(x => x._id)) };
     }
     drawLists(); updateSummary();
   }, "Asking Broadcom…")));
@@ -887,7 +891,9 @@ function jobPanel(jid, { title, onDone, transfer = false } = {}) {
         stopPollers();
         bar.classList.remove("indeterminate");
         if (s.state === "succeeded") { bar.firstChild.style.width = "100%"; pctEl.textContent = "100%"; }
-        else clear(result).append(hintBox(s.hint || { title: s.state === "cancelled" ? "Cancelled" : "This did not finish",
+        if (s.licensing_missing && s.licensing_missing.length) result.append(licensingCard(s.licensing_missing));
+        if (s.state === "failed" && s.failed_packages && s.failed_packages.length) result.append(packagesCard(s.failed_packages));
+        if (s.state !== "succeeded") result.append(hintBox(s.hint || { title: s.state === "cancelled" ? "Cancelled" : "This did not finish",
           fix: "Open the log below to see what happened, fix the cause and try again." }, null));
         if (transfer) xferTick(true);
         if (onDone) onDone(s, text, result);
@@ -896,6 +902,25 @@ function jobPanel(jid, { title, onDone, transfer = false } = {}) {
   }
   tick().then(() => { if (!cancel.hidden) state.pollers.push(setInterval(tick, 2000)); });
   return box;
+}
+// Packages Broadcom does not license to this activation code: not an error, shown as "Licensing Missing"
+function pkgRows(list, badge) {
+  return h("div", { class: "table-wrap" }, h("table", { class: "data" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Component"), h("th", {}, "Version"), h("th", {}, "Type"), h("th", {}, ""))),
+    h("tbody", {}, list.map(p => h("tr", { title: p.id || "" }, h("td", {}, p.name || p.component), h("td", { class: "muted small-text" }, p.component),
+      h("td", {}, p.version), h("td", { class: "muted" }, p.type || ""), h("td", {}, badge()))))));
+}
+function licensingCard(list) {
+  return h("div", { class: "alert warn" },
+    h("b", { class: "t" }, `Licensing Missing — ${list.length} package${list.length === 1 ? "" : "s"}`),
+    h("p", {}, "Broadcom did not give these to your activation code (entitlement not included in your licence). This is not a download error: everything else was downloaded. ",
+      "To get them, add the entitlement to your Broadcom account (or use an activation code that has it) and download them again."),
+    pkgRows(list, () => h("span", { class: "badge nolicense" }, "Licensing Missing")));
+}
+function packagesCard(list) {
+  return h("div", { class: "alert err" }, h("b", { class: "t" }, `Failed — ${list.length} package${list.length === 1 ? "" : "s"}`),
+    h("p", {}, "These failed for another reason (not licensing). Open the log below for the cause."),
+    pkgRows(list, () => h("span", { class: "badge failed" }, "Failed")));
 }
 async function pickJob(key, prefix) {
   let jobs = [];
@@ -916,7 +941,8 @@ async function viewProgress() {
   if (!id) { m.append(card(h("p", {}, "Nothing is downloading yet.")), footer({ back: "choose", primary: nextBtn("Choose downloads →", "choose") })); return; }
   const after = h("div");
   m.append(jobPanel(id, { title: job ? job.title : "Download", transfer: !!(job && job.store), onDone: (s, _t, result) => {
-    if (s.state === "succeeded") result.append(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`));
+    if (s.state === "succeeded") result.prepend(alertBox("ok", h("b", { class: "t" }, "✓ Download complete"), `Saved in ${settings().depot_store || "the download folder"}.`,
+      s.licensing_only ? ` ${s.licensing_missing.length} package${s.licensing_missing.length === 1 ? " is" : "s are"} not part of your licence — see Licensing Missing below.` : ""));
     state.inventory = null;
     clear(after).append(footer({ back: "choose",
       secondary: h("button", { class: "btn ghost", onclick: () => go("choose") }, s.state === "succeeded" ? "Download more" : "Try again"),

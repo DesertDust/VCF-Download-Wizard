@@ -692,7 +692,7 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
     @app.post("/api/downloads/batch")
     def start_batch(body: BatchIn, request: Request):
         """Several downloads in one go (e.g. install bundles + upgrade bundles + ESX + metadata) as ONE job:
-        steps run in order on the VM and stop at the first failure."""
+        steps run in order on the VM; a failing step does not skip the next ones."""
         s = sess(request)
         if not body.items:
             raise HTTPException(400, "choose at least one thing to download")
@@ -720,7 +720,8 @@ def create_app(remote_factory: Callable | None = None, scan: Callable | None = N
         kb = s.remote.run(f"du -sk {q(store)} 2>/dev/null | cut -f1", timeout=120).out.strip()
         meta = {"ids": ids, "store": store, "expected_bytes": body.expected_bytes,
                 "start_kb": int(kb) if kb.isdigit() else 0}
-        jid = s.tool.start_job(built, title=title, key="download-batch", meta=meta)
+        # keep_going: the downloads are independent - one package Broadcom refuses must not skip ESX/metadata
+        jid = s.tool.start_job(built, title=title, key="download-batch", meta=meta, keep_going=True)
         return {"job_id": jid, "title": title, "steps": len(built)}
 
     @app.get("/api/jobs/{jid}/transfer")
@@ -769,13 +770,30 @@ true""", timeout=300)
                 c = comps.setdefault(name, {"name": name, "files": [], "bytes": 0})
                 c["files"].append(fname)
                 c["bytes"] += int(size)
-        done = set()
-        for j in s.tool.list_jobs(limit=100):
+        done, unlicensed = _id_history(s, store)
+        return {"exists": True, "store": store, "total_kb": total, "sections": sections,
+                "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done),
+                "unlicensed_ids": sorted(unlicensed)}
+
+    def _id_history(s: Session, store: str) -> tuple[set[str], set[str]]:
+        """(bundle IDs downloaded into this folder, IDs Broadcom refused to this account = Licensing Missing),
+        replaying download jobs oldest first so a later success (licence added) wins over an older refusal."""
+        done, unlicensed = set(), set()
+        for j in reversed(s.tool.list_jobs(limit=100)):
+            if not re.search(r"download|binaries|artifacts", j.get("key") or ""):
+                continue
+            if j.get("state") == "failed" and "licensing_missing" not in j:
+                try:
+                    j.update(s.tool.job_outcome(j["id"], dict(j)))
+                except (ToolError, RemoteError):
+                    pass
+            lic = {p["id"] for p in j.get("licensing_missing") or [] if p.get("id")}
+            unlicensed = (unlicensed - set(j.get("ids") or [])) | lic if j.get("state") in ("succeeded", "failed") \
+                else unlicensed
             # only downloads that wrote to THIS folder (jobs before 1.3 did not record it: the file check covers them)
             if j.get("state") == "succeeded" and (j.get("store") or "").rstrip("/") == store.rstrip("/"):
-                done.update(j.get("ids") or [])
-        return {"exists": True, "store": store, "total_kb": total, "sections": sections,
-                "components": sorted(comps.values(), key=lambda c: c["name"]), "downloaded_ids": sorted(done)}
+                done = (done | set(j.get("ids") or [])) - lic
+        return done, unlicensed
 
     # ---------------------------------------------------------- depot inventory + cleanup of old packages
     def _inv_store(s: Session, store: str | None) -> str:
@@ -1083,7 +1101,7 @@ true""", timeout=300)
     @app.get("/api/jobs/{jid}")
     def job(jid: str, request: Request):
         s = sess(request)
-        st = s.tool.job_status(jid)
+        st = s.tool.job_outcome(jid)
         if st["state"] in ("failed", "lost"):
             tail = s.tool.job_log(jid, max(0, (st.get("log_size") or 0) - 8192))["data"]
             st["hint"] = explain(tail)

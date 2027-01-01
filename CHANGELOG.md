@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.2 — 2027-01-01
+- **Licensing Missing**: packages Broadcom does not give to your activation code are no longer reported as download
+  errors. Each one is listed by name, component and version with a "Licensing Missing" badge. Detected from the depot's
+  `403 Forbidden / Access forbidden` (vdt.log) and the registry's `MANIFEST_UNKNOWN / DENIED / UNAUTHORIZED` answers
+  for OCI images. A download that failed *only* for these counts as **Done**. Real errors (network, disk, timeouts...)
+  are still shown as failed, package by package.
+- "Choose downloads" marks packages refused last time as **Licensing Missing** and does not preselect them (tick to
+  try again after the entitlement was added). They are not counted as downloaded.
+- A multi-part download keeps going when one part fails: ESX patches and metadata are no longer skipped because an
+  artifact was refused.
+
 ## 1.3.1 — 2027-01-01
 - **How big is this download?** Before you start: size per kind (installation, upgrade, artifacts), items shared
   between lists counted once ("included above"), already-downloaded items skipped, the total, and whether it fits in

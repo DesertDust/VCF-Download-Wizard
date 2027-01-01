@@ -255,3 +255,37 @@ def test_workdir_migration_never_overwrites_a_new_workdir(tmp_path):
     (home / ".vcf-wizard" / "keep").write_text("x")
     ToolService(LocalRemote(home=str(home))).migrate_workdir()
     assert (home / ".vcf-wizard" / "keep").exists() and (home / ".vcf-wizzard").is_dir()
+
+
+def test_batch_keeps_going_and_unlicensed_package_is_not_an_error(svc, tmp_path):
+    """Broadcom refuses one package (403): the next step still runs and the job counts as done, with the package
+    reported as Licensing Missing."""
+    store = str(tmp_path / "depot")
+    unlicensed = "dead0403-0000-4000-8000-000000000403"
+    steps = [build_command(get_command("binaries download"), {"depot-store": store, "id": unlicensed,
+                           "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED"),
+             build_command(get_command("metadata download"), {"depot-store": store,
+                           "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED")]
+    jid = svc.start_job(steps, title="batch", key="download-batch", meta={"ids": [unlicensed], "store": store},
+                        keep_going=True)
+    st = wait_job(svc, jid)
+    assert st["exit_code"] == 1 and st["state"] == "failed"          # raw result, before the log is looked at
+    assert (Path(store) / "PROD" / "metadata" / "productVersionCatalog.json").exists()   # step 2 was not skipped
+    st = svc.job_outcome(jid)
+    assert st["state"] == "succeeded" and st["licensing_only"] is True
+    assert [(p["id"], p["component"]) for p in st["licensing_missing"]] == [(unlicensed, "DSM")]
+    # cached: list_jobs / job_status see the same verdict without re-reading the logs
+    assert (Path(svc.workdir) / "jobs" / jid / "result.json").exists()
+    assert svc.job_status(jid)["state"] == "succeeded"
+    assert svc.list_jobs()[0]["licensing_missing"][0]["component"] == "DSM"
+
+
+def test_batch_without_keep_going_still_stops_at_first_failure(svc, tmp_path):
+    store = str(tmp_path / "depot")
+    steps = [build_command(get_command("binaries download"), {"depot-store": store,
+                           "id": "dead0403-0000-4000-8000-000000000403",
+                           "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED"),
+             build_command(get_command("metadata download"), {"depot-store": store,
+                           "depot-download-activation-code-file": "GOOD-CODE"}, secret_dir="IGNORED")]
+    st = wait_job(svc, svc.start_job(steps, title="batch"))
+    assert st["state"] == "failed" and not (Path(store) / "PROD" / "metadata").exists()

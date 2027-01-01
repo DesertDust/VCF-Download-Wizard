@@ -175,6 +175,7 @@ details.raw > summary { cursor: pointer; color: var(--muted); font-size: 13px; m
 .badge.running, .badge.starting { background: var(--sky-soft); color: var(--sky); }
 .badge.failed, .badge.lost { background: var(--err-soft); color: var(--err); }
 .badge.cancelled { background: var(--warn-soft); color: var(--warn); }
+.badge.nolicense { background: #ffe9c2; color: var(--warn); border: 1px solid #f3d49a; }
 
 .big-id { font-family: Consolas, monospace; font-size: 19px; padding: 12px 16px; border-radius: 12px; background: var(--primary-soft);
   border: 1px solid #d6d0ff; word-break: break-all; display: flex; gap: 14px; align-items: center; justify-content: space-between; margin: 8px 0; }
@@ -199,6 +200,8 @@ table.data th { white-space: nowrap; }
 table.data tr:hover td { background: #fafaff; }
 table.data tr.sel td { background: var(--primary-soft); }
 table.data tr.have td { color: var(--muted); }
+table.data tr.nolicense td { background: var(--warn-soft); }
+.alert .table-wrap { margin-top: 8px; background: #fff; border-radius: 8px; }
 .table-wrap { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .filter { max-width: 320px; }
 

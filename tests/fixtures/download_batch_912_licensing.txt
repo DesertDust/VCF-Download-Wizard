@@ -1,0 +1,409 @@
+# step 1: vcf-download-tool binaries download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/1/depot-download-activation-code-file.txt --id f859ed1d-5b10-57dc-843b-3aa321dd7147,40446104-f7fd-5717-a911-becff7930cef,9eefaeeb-2d83-5016-b4ab-42e22e377ab6,f246a970-880d-5b1e-b58f-1d2e3539b27e,b8609b46-54c8-5b75-8fa5-7fec200f49fd,6a9968c5-f115-5ec0-b5de-3e59e20c7b61,a9722470-d82f-5a98-9cf5-bfb47809857c,226733b4-2604-5305-bb43-73e5170c312c,ec29e932-3b19-55a7-8ca5-6b856d6da112,4423a88f-ae43-53a7-be35-7b4923250a62,0b1bdcff-8742-5fd9-8361-7059663e29a2,2202cc25-ab2d-5204-9785-35f454fa964f,f54faca3-7e47-5a31-9bbf-aa62eb631a6d,c663d717-7bc7-52cc-bfd6-cf4c60ebcce2,557423a2-0004-544a-b011-3c2a3c770785,8462e562-55be-52dd-a87f-65db66290318,b74b5998-042a-5088-9492-267e50c95301,02136e77-d44c-5f8c-963d-0b66c3c6c515,6f58b0ff-f38d-4182-b911-2fa58812babf,f350b59d-3a2e-5f88-b071-5119269ba0b6,8b7c9a4f-bd98-5bf8-bb6a-4213c52aab99,0f2f650d-4bc6-59bf-8caa-f5180d975009,cbce4e21-9d5e-5c0c-9374-a0696ab6898d,57106af3-df07-546a-8867-6feee046fda4,9a69fcd5-8e17-52f6-954f-569da2bfa933,16d664c0-9617-528b-96a8-5143a42a6e49,1a635929-50a4-5797-ba46-7d173825f1cc,ee4cfb0a-8215-5f41-b02f-712eef8aa0e4,aeda1579-c7a2-5495-accb-42a7f07157f6,78669b56-b375-547f-961c-c753ed8a55a7,c580c96c-6353-50ce-9e22-375c4cdd12f6,5415284d-0984-5d32-995b-2418b75526ec,6fc73479-0b7e-5b3b-bbf6-63a7b42ea1c1,eb4abe43-8189-504b-8926-9b943e5d2f78,333b09b2-b2e7-513b-b227-5721c5d75b52,4b480359-4850-512a-8711-0f02aaf3e150,2f7b1723-43db-57d9-a2d0-848d5c79566e,05b701e3-a5f9-5db5-97f0-53e98bd409dd
+# step 2: vcf-download-tool artifacts download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/2/depot-download-activation-code-file.txt --id 5a030fe8-5ffd-5918-9bff-8c722f2cb0d7,8bd90e10-9f2d-5a72-aa85-63773104ea65,5eb81d13-b43e-5866-b883-e995bee1cf5a,f7b7cf94-3ead-5e48-b1a0-dd9204692028,831b41c6-4ddf-5286-8232-949d94aeb728,758bcbc2-7912-5b16-b585-b80e372e3cb2,583e0867-72ee-5c28-a058-8cc50ec24c92,0949d6d4-a505-51ac-b4f1-41387b992031,d2f52afa-32e5-5702-80f7-4ce8ff7489f4,7cae72bb-4eb3-524e-96fa-1bd9032a6f22,9b245693-b793-5127-b1aa-d452619f5384,e61cfc2a-2f2b-520e-8f26-a97e03b72809,be209536-25f2-5ab1-b9c4-0943c56b707c,c5b61eb7-d0e4-521a-8174-b3c9cc6425f8,3a57ce6c-6833-5f2b-a7be-9e37b501e586,b44d9ec0-674b-5baf-ac9f-5413cfcb19d6,fbb28d55-68af-542d-934c-67b3a690fedb,7696f7b3-6eef-5bdb-9ffa-eab452643205,5f6bb20a-843b-51eb-b17f-823f00b2a3a4,6d9261cf-af3e-557b-8faf-148cc4963993,7be5ae43-86d6-51e1-91e1-899885955049,dc927946-b3a8-5837-9c82-47677e38abec,49d5aa15-667e-5879-8327-980d34b9d886,37fb47b2-0556-5ce5-a2a3-44c6255ec2fe,1eca4a87-89c3-5c5a-b4a5-0a0e11aae4b6,797abb10-1e0f-5089-a449-72c832ef24fc,a0cecfe0-e146-5245-8074-da5dadb183bf,d48d703e-a598-514b-bcda-e164ebf11e5a,202ed8cd-ff81-5f58-987d-c0bd11387500,c411b2af-c9b3-51f8-9ab5-844cf2b5001b,fd92c00a-89d2-51d6-926c-842c9f669131,f5eaa866-d4e5-588d-b941-633db3d16719,dc3e4f92-09d1-5ae7-81db-dd356d663953,4755cb36-0d04-5074-8837-0e64bdb3b9fe,21565168-7537-5753-b10b-218451193113,8654f50e-23ba-57e4-afd2-e90b6eabd28a,5e5ac2d4-a3b2-5f55-84b1-24ea555c8f40,63b239e2-56e7-55b1-b19a-443b4cc20636,96583dc6-d141-5b3c-8482-102c01340434,8482592d-2357-5857-be58-9629a623f7df,93655093-86b4-51e8-8fbe-d8a4da8bd6e3,6104f928-d49c-582c-b0d0-41ed589f9678,ac0a0e0d-adc2-5021-bed9-838f51609418,f566197a-7f8d-546f-b382-5433d2fe019e,afef1227-e26b-5871-b38e-e0d11a2abe15,158a2f7b-2e42-5f1b-b3b8-6b564b0956ff,3e8233c9-e4eb-59b6-a2cc-1b4e55b80aad
+# step 3: vcf-download-tool esx download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/3/depot-download-activation-code-file.txt
+# step 4: vcf-download-tool metadata download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/4/depot-download-activation-code-file.txt
+===== Step 1 of 4: vcf-download-tool binaries download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/1/depot-download-activation-code-file.txt --id f859ed1d-5b10-57dc-843b-3aa321dd7147,40446104-f7fd-5717-a911-becff7930cef,9eefaeeb-2d83-5016-b4ab-42e22e377ab6,f246a970-880d-5b1e-b58f-1d2e3539b27e,b8609b46-54c8-5b75-8fa5-7fec200f49fd,6a9968c5-f115-5ec0-b5de-3e59e20c7b61,a9722470-d82f-5a98-9cf5-bfb47809857c,226733b4-2604-5305-bb43-73e5170c312c,ec29e932-3b19-55a7-8ca5-6b856d6da112,4423a88f-ae43-53a7-be35-7b4923250a62,0b1bdcff-8742-5fd9-8361-7059663e29a2,2202cc25-ab2d-5204-9785-35f454fa964f,f54faca3-7e47-5a31-9bbf-aa62eb631a6d,c663d717-7bc7-52cc-bfd6-cf4c60ebcce2,557423a2-0004-544a-b011-3c2a3c770785,8462e562-55be-52dd-a87f-65db66290318,b74b5998-042a-5088-9492-267e50c95301,02136e77-d44c-5f8c-963d-0b66c3c6c515,6f58b0ff-f38d-4182-b911-2fa58812babf,f350b59d-3a2e-5f88-b071-5119269ba0b6,8b7c9a4f-bd98-5bf8-bb6a-4213c52aab99,0f2f650d-4bc6-59bf-8caa-f5180d975009,cbce4e21-9d5e-5c0c-9374-a0696ab6898d,57106af3-df07-546a-8867-6feee046fda4,9a69fcd5-8e17-52f6-954f-569da2bfa933,16d664c0-9617-528b-96a8-5143a42a6e49,1a635929-50a4-5797-ba46-7d173825f1cc,ee4cfb0a-8215-5f41-b02f-712eef8aa0e4,aeda1579-c7a2-5495-accb-42a7f07157f6,78669b56-b375-547f-961c-c753ed8a55a7,c580c96c-6353-50ce-9e22-375c4cdd12f6,5415284d-0984-5d32-995b-2418b75526ec,6fc73479-0b7e-5b3b-bbf6-63a7b42ea1c1,eb4abe43-8189-504b-8926-9b943e5d2f78,333b09b2-b2e7-513b-b227-5721c5d75b52,4b480359-4850-512a-8711-0f02aaf3e150,2f7b1723-43db-57d9-a2d0-848d5c79566e,05b701e3-a5f9-5db5-97f0-53e98bd409dd
+*********Welcome to VCF Download Tool***********
+
+Version: 9.1.2.0.25936684
+Validating depot credentials.
+Depot credentials are valid.
+Downloading unified release manifest file.
+Successfully downloaded unified release manifest file.
+Downloading product version catalog file.
+Successfully downloaded product version catalog file.
+Downloading vSAN HCL file.
+vSAN HCL file is up to date, no download required.
+Downloading compatibility data.
+Successfully downloaded compatibility data.
+Downloading unified compatibility data.
+Successfully downloaded unified compatibility data.
+Downloading vCenter upgrade info file.
+Successfully downloaded vCenter upgrade info file.
+Binaries to be downloaded:
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ID                                   | Component                         | Component Full Name                    | Version             | Release Date | Size       | Type   
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+40446104-f7fd-5717-a911-becff7930cef | NSX_T_MANAGER                     | VMware NSX                             | 9.1.2.0.25929667    | 11/24/2026   |    8.4 GiB | INSTALL
+02136e77-d44c-5f8c-963d-0b66c3c6c515 | NSX_T_MANAGER                     | VMware NSX                             | 9.1.2.0.25929667    | 11/24/2026   |    7.2 GiB | PATCH  
+6fc73479-0b7e-5b3b-bbf6-63a7b42ea1c1 | HCX                               | VMware Cloud Foundation Operations HCX | 9.1.2.0.25930811    | 11/24/2026   |    4.2 GiB | PATCH  
+f246a970-880d-5b1e-b58f-1d2e3539b27e | VCF_SALT_RAAS                     | Salt RaaS                              | 9.1.2.0.25946729    | 11/24/2026   |  661.3 MiB | INSTALL
+8b7c9a4f-bd98-5bf8-bb6a-4213c52aab99 | VCF_SALT_RAAS                     | Salt RaaS                              | 9.1.2.0.25946729    | 11/24/2026   |  661.3 MiB | PATCH  
+f54faca3-7e47-5a31-9bbf-aa62eb631a6d | VRA                               | VCF Automation                         | 9.1.2.0.25941159    | 11/24/2026   |   18.7 GiB | INSTALL
+4b480359-4850-512a-8711-0f02aaf3e150 | VRA                               | VCF Automation                         | 9.1.2.0.25941159    | 11/24/2026   |   18.7 GiB | PATCH  
+557423a2-0004-544a-b011-3c2a3c770785 | VCF_OPS_CLOUD_PROXY               | Cloud proxy                            | 9.1.2.0.25946719    | 11/24/2026   |    3.1 GiB | INSTALL
+0b1bdcff-8742-5fd9-8361-7059663e29a2 | TELEMETRY_ACCEPTOR                | Telemetry                              | 9.1.2.0.25885561    | 11/24/2026   |  128.8 MiB | INSTALL
+eb4abe43-8189-504b-8926-9b943e5d2f78 | TELEMETRY_ACCEPTOR                | Telemetry                              | 9.1.2.0.25885561    | 11/24/2026   |  128.8 MiB | PATCH  
+0f2f650d-4bc6-59bf-8caa-f5180d975009 | VSAN_FILE_SERVICES                | VMware vSAN File Services              | 9.1.2.0.25946735    | 11/24/2026   |  780.0 MiB | PATCH  
+226733b4-2604-5305-bb43-73e5170c312c | VCF_SDDC_LCM                      | SDDC lifecycle                         | 9.1.2.0.25936689    | 11/24/2026   |  736.1 MiB | INSTALL
+1a635929-50a4-5797-ba46-7d173825f1cc | VCF_SDDC_LCM                      | SDDC lifecycle                         | 9.1.2.0.25936689    | 11/24/2026   |  736.1 MiB | PATCH  
+ec29e932-3b19-55a7-8ca5-6b856d6da112 | VCF_FLEET_LCM                     | Fleet lifecycle                        | 9.1.2.0.25936692    | 11/24/2026   |  662.7 MiB | INSTALL
+aeda1579-c7a2-5495-accb-42a7f07157f6 | VCF_FLEET_LCM                     | Fleet lifecycle                        | 9.1.2.0.25936692    | 11/24/2026   |  662.7 MiB | PATCH  
+ee4cfb0a-8215-5f41-b02f-712eef8aa0e4 | VCFMS_METRICS_STORE               | Real-time metrics store                | 9.1.2.0.25927683    | 11/24/2026   |  442.6 MiB | PATCH  
+78669b56-b375-547f-961c-c753ed8a55a7 | VCF_OBSERVABILITY_DATA_PLATFORM   | Real-time metrics                      | 9.1.2.0.25946711    | 11/24/2026   |    1.9 GiB | PATCH  
+a9722470-d82f-5a98-9cf5-bfb47809857c | VIDB                              | Identity broker                        | 9.1.2.0.25924814    | 11/24/2026   |  676.1 MiB | INSTALL
+9a69fcd5-8e17-52f6-954f-569da2bfa933 | VIDB                              | Identity broker                        | 9.1.2.0.25924814    | 11/24/2026   |  676.1 MiB | PATCH  
+2202cc25-ab2d-5204-9785-35f454fa964f | DEPOT_SERVICE                     | Software depot                         | 9.1.2.0.25936687    | 11/24/2026   |  880.5 MiB | INSTALL
+333b09b2-b2e7-513b-b227-5721c5d75b52 | DEPOT_SERVICE                     | Software depot                         | 9.1.2.0.25936687    | 11/24/2026   |  880.5 MiB | PATCH  
+b8609b46-54c8-5b75-8fa5-7fec200f49fd | VCENTER                           | VMware vCenter                         | 9.1.2.0100.26005978 | 12/17/2026   |    9.7 GiB | INSTALL
+cbce4e21-9d5e-5c0c-9374-a0696ab6898d | VCENTER                           | VMware vCenter                         | 9.1.2.0100.26005978 | 12/17/2026   |   25.0 GiB | PATCH  
+c663d717-7bc7-52cc-bfd6-cf4c60ebcce2 | VCF_SALT                          | Salt master                            | 9.1.2.0.25946729    | 11/24/2026   |  463.2 MiB | INSTALL
+2f7b1723-43db-57d9-a2d0-848d5c79566e | VCF_SALT                          | Salt master                            | 9.1.2.0.25946729    | 11/24/2026   |  463.2 MiB | PATCH  
+16d664c0-9617-528b-96a8-5143a42a6e49 | VRNI                              | VCF Operations for networks            | 9.1.2.0.25929615    | 11/24/2026   |    6.9 GiB | PATCH  
+8462e562-55be-52dd-a87f-65db66290318 | VCF_LICENSE_SERVER                | License server                         | 9.1.2.0.25946723    | 11/24/2026   |  840.8 MiB | INSTALL
+9eefaeeb-2d83-5016-b4ab-42e22e377ab6 | SDDC_MANAGER_VCF                  | SDDC Manager                           | 9.1.2.0.25936686    | 11/24/2026   |    2.3 GiB | INSTALL
+6f58b0ff-f38d-4182-b911-2fa58812babf | SDDC_MANAGER_VCF                  | SDDC Manager                           | 9.1.2.0.25936686    | 11/24/2026   |    2.5 GiB | PATCH  
+05b701e3-a5f9-5db5-97f0-53e98bd409dd | ESX_HOST                          | VMware ESX                             | 9.1.2.0100.26015476 | 12/17/2026   |  727.0 MiB | PATCH  
+6a9968c5-f115-5ec0-b5de-3e59e20c7b61 | VCF_SERVICE_VCD_MIGRATION_BACKEND | Migration service engine               | 9.1.2.0.25941159    | 11/24/2026   |  719.5 MiB | INSTALL
+57106af3-df07-546a-8867-6feee046fda4 | VCF_SERVICE_VCD_MIGRATION_BACKEND | Migration service engine               | 9.1.2.0.25941159    | 11/24/2026   |  719.5 MiB | PATCH  
+f350b59d-3a2e-5f88-b071-5119269ba0b6 | VCFDT                             | VCF download tool                      | 9.1.2.0.25936684    | 11/24/2026   |  508.2 MiB | PATCH  
+f859ed1d-5b10-57dc-843b-3aa321dd7147 | VSP                               | VCF services runtime                   | 9.1.2.0.25927683    | 11/24/2026   |   17.1 GiB | INSTALL
+b74b5998-042a-5088-9492-267e50c95301 | VSP                               | VCF services runtime                   | 9.1.2.0.25927683    | 11/24/2026   |   17.1 GiB | PATCH  
+c580c96c-6353-50ce-9e22-375c4cdd12f6 | VRLI                              | Log management                         | 9.1.2.0.25946738    | 11/24/2026   |    3.1 GiB | PATCH  
+4423a88f-ae43-53a7-be35-7b4923250a62 | VROPS                             | VCF Operations                         | 9.1.2.0.25946717    | 11/24/2026   |    3.0 GiB | INSTALL
+5415284d-0984-5d32-995b-2418b75526ec | VROPS                             | VCF Operations                         | 9.1.2.0.25946717    | 11/24/2026   |    6.8 GiB | PATCH  
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+38 elements                                                                                                                                                                  
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Validating available free space.
+Required disk space: 131541.3, available disk space : 1010598.4
+Successfully validated available free space.
+Starting binaries download.
+Binary Download Summary:
+----------------------------------------------------------------------------------------------------------------------------------
+Component                         | Component Full Name                    | Version             | Image Type | Status            
+----------------------------------------------------------------------------------------------------------------------------------
+HCX                               | VMware Cloud Foundation Operations HCX | 9.1.2.0.25930811    | PATCH      | SUCCESS           
+NSX_T_MANAGER                     | VMware NSX                             | 9.1.2.0.25929667    | PATCH      | SUCCESS           
+VCF_SALT_RAAS                     | Salt RaaS                              | 9.1.2.0.25946729    | INSTALL    | SUCCESS           
+VCF_SALT_RAAS                     | Salt RaaS                              | 9.1.2.0.25946729    | PATCH      | SUCCESS           
+NSX_T_MANAGER                     | VMware NSX                             | 9.1.2.0.25929667    | INSTALL    | SUCCESS           
+VCF_OPS_CLOUD_PROXY               | Cloud proxy                            | 9.1.2.0.25946719    | INSTALL    | SUCCESS           
+TELEMETRY_ACCEPTOR                | Telemetry                              | 9.1.2.0.25885561    | INSTALL    | SUCCESS           
+VSAN_FILE_SERVICES                | VMware vSAN File Services              | 9.1.2.0.25946735    | PATCH      | SUCCESS           
+VCF_SDDC_LCM                      | SDDC lifecycle                         | 9.1.2.0.25936689    | INSTALL    | SUCCESS           
+VCF_FLEET_LCM                     | Fleet lifecycle                        | 9.1.2.0.25936692    | INSTALL    | SUCCESS           
+VCFMS_METRICS_STORE               | Real-time metrics store                | 9.1.2.0.25927683    | PATCH      | SUCCESS           
+VCF_OBSERVABILITY_DATA_PLATFORM   | Real-time metrics                      | 9.1.2.0.25946711    | PATCH      | SUCCESS           
+VIDB                              | Identity broker                        | 9.1.2.0.25924814    | INSTALL    | SUCCESS           
+DEPOT_SERVICE                     | Software depot                         | 9.1.2.0.25936687    | INSTALL    | SUCCESS           
+VCENTER                           | VMware vCenter                         | 9.1.2.0100.26005978 | INSTALL    | SUCCESS           
+VRA                               | VCF Automation                         | 9.1.2.0.25941159    | INSTALL    | SUCCESS           
+VCF_SALT                          | Salt master                            | 9.1.2.0.25946729    | INSTALL    | SUCCESS           
+VRA                               | VCF Automation                         | 9.1.2.0.25941159    | PATCH      | SUCCESS           
+VCF_LICENSE_SERVER                | License server                         | 9.1.2.0.25946723    | INSTALL    | SUCCESS           
+SDDC_MANAGER_VCF                  | SDDC Manager                           | 9.1.2.0.25936686    | INSTALL    | SUCCESS           
+SDDC_MANAGER_VCF                  | SDDC Manager                           | 9.1.2.0.25936686    | PATCH      | SUCCESS           
+VRNI                              | VCF Operations for networks            | 9.1.2.0.25929615    | PATCH      | SUCCESS           
+ESX_HOST                          | VMware ESX                             | 9.1.2.0100.26015476 | PATCH      | SUCCESS           
+VCF_SERVICE_VCD_MIGRATION_BACKEND | Migration service engine               | 9.1.2.0.25941159    | PATCH      | SUCCESS           
+VCF_SERVICE_VCD_MIGRATION_BACKEND | Migration service engine               | 9.1.2.0.25941159    | INSTALL    | SUCCESS           
+VCFDT                             | VCF download tool                      | 9.1.2.0.25936684    | PATCH      | SUCCESS           
+VCENTER                           | VMware vCenter                         | 9.1.2.0100.26005978 | PATCH      | SUCCESS           
+VRLI                              | Log management                         | 9.1.2.0.25946738    | PATCH      | SUCCESS           
+VROPS                             | VCF Operations                         | 9.1.2.0.25946717    | INSTALL    | SUCCESS           
+VSP                               | VCF services runtime                   | 9.1.2.0.25927683    | PATCH      | SUCCESS           
+VSP                               | VCF services runtime                   | 9.1.2.0.25927683    | INSTALL    | SUCCESS           
+VROPS                             | VCF Operations                         | 9.1.2.0.25946717    | PATCH      | SUCCESS           
+----------------------------------------------------------------------------------------------------------------------------------
+TELEMETRY_ACCEPTOR                | Telemetry                              | 9.1.2.0.25885561    | PATCH      | ALREADY_DOWNLOADED
+VCF_SDDC_LCM                      | SDDC lifecycle                         | 9.1.2.0.25936689    | PATCH      | ALREADY_DOWNLOADED
+VCF_FLEET_LCM                     | Fleet lifecycle                        | 9.1.2.0.25936692    | PATCH      | ALREADY_DOWNLOADED
+VIDB                              | Identity broker                        | 9.1.2.0.25924814    | PATCH      | ALREADY_DOWNLOADED
+DEPOT_SERVICE                     | Software depot                         | 9.1.2.0.25936687    | PATCH      | ALREADY_DOWNLOADED
+VCF_SALT                          | Salt master                            | 9.1.2.0.25946729    | PATCH      | ALREADY_DOWNLOADED
+----------------------------------------------------------------------------------------------------------------------------------
+0 CANCELLED | 32 SUCCESS | 0 FAILED | 6 ALREADY_DOWNLOADED                                                                        
+----------------------------------------------------------------------------------------------------------------------------------
+Successfully downloaded 38 binaries.
+
+Log file: /home/ubuntu/VCF-Download/log/vdt.log
+===== Step 2 of 4: vcf-download-tool artifacts download --depot-store /var/www/vcf-depot --depot-download-activation-code-file /home/ubuntu/.vcf-wizard/jobs/20261231-232152-1ae91045/secrets/2/depot-download-activation-code-file.txt --id 5a030fe8-5ffd-5918-9bff-8c722f2cb0d7,8bd90e10-9f2d-5a72-aa85-63773104ea65,5eb81d13-b43e-5866-b883-e995bee1cf5a,f7b7cf94-3ead-5e48-b1a0-dd9204692028,831b41c6-4ddf-5286-8232-949d94aeb728,758bcbc2-7912-5b16-b585-b80e372e3cb2,583e0867-72ee-5c28-a058-8cc50ec24c92,0949d6d4-a505-51ac-b4f1-41387b992031,d2f52afa-32e5-5702-80f7-4ce8ff7489f4,7cae72bb-4eb3-524e-96fa-1bd9032a6f22,9b245693-b793-5127-b1aa-d452619f5384,e61cfc2a-2f2b-520e-8f26-a97e03b72809,be209536-25f2-5ab1-b9c4-0943c56b707c,c5b61eb7-d0e4-521a-8174-b3c9cc6425f8,3a57ce6c-6833-5f2b-a7be-9e37b501e586,b44d9ec0-674b-5baf-ac9f-5413cfcb19d6,fbb28d55-68af-542d-934c-67b3a690fedb,7696f7b3-6eef-5bdb-9ffa-eab452643205,5f6bb20a-843b-51eb-b17f-823f00b2a3a4,6d9261cf-af3e-557b-8faf-148cc4963993,7be5ae43-86d6-51e1-91e1-899885955049,dc927946-b3a8-5837-9c82-47677e38abec,49d5aa15-667e-5879-8327-980d34b9d886,37fb47b2-0556-5ce5-a2a3-44c6255ec2fe,1eca4a87-89c3-5c5a-b4a5-0a0e11aae4b6,797abb10-1e0f-5089-a449-72c832ef24fc,a0cecfe0-e146-5245-8074-da5dadb183bf,d48d703e-a598-514b-bcda-e164ebf11e5a,202ed8cd-ff81-5f58-987d-c0bd11387500,c411b2af-c9b3-51f8-9ab5-844cf2b5001b,fd92c00a-89d2-51d6-926c-842c9f669131,f5eaa866-d4e5-588d-b941-633db3d16719,dc3e4f92-09d1-5ae7-81db-dd356d663953,4755cb36-0d04-5074-8837-0e64bdb3b9fe,21565168-7537-5753-b10b-218451193113,8654f50e-23ba-57e4-afd2-e90b6eabd28a,5e5ac2d4-a3b2-5f55-84b1-24ea555c8f40,63b239e2-56e7-55b1-b19a-443b4cc20636,96583dc6-d141-5b3c-8482-102c01340434,8482592d-2357-5857-be58-9629a623f7df,93655093-86b4-51e8-8fbe-d8a4da8bd6e3,6104f928-d49c-582c-b0d0-41ed589f9678,ac0a0e0d-adc2-5021-bed9-838f51609418,f566197a-7f8d-546f-b382-5433d2fe019e,afef1227-e26b-5871-b38e-e0d11a2abe15,158a2f7b-2e42-5f1b-b3b8-6b564b0956ff,3e8233c9-e4eb-59b6-a2cc-1b4e55b80aad
+*********Welcome to VCF Download Tool***********
+
+Version: 9.1.2.0.25936684
+Validating depot credentials.
+Depot credentials are valid.
+Downloading unified release manifest file.
+Successfully downloaded unified release manifest file.
+Downloading product version catalog file.
+Successfully downloaded product version catalog file.
+Artifacts to be downloaded:
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ID                                   | Component                                      | Component Full Name                                     | Version                     | Size*      | Release Date | Type   
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+93655093-86b4-51e8-8fbe-d8a4da8bd6e3 | VCF_SERVICE_DATA_SERVICES                      | Data Services                                           | 9.1.2.0.25920607            |   12.5 KiB | 11/24/2026   | INSTALL
+4755cb36-0d04-5074-8837-0e64bdb3b9fe | VCF_SERVICE_SECRET_STORE                       | Secret Store                                            | 9.1.2.0.25893141            |    3.9 KiB | 11/24/2026   | INSTALL
+8bd90e10-9f2d-5a72-aa85-63773104ea65 | VCF_SERVICE_CONFIGURATION                      | Configuration Service                                   | 9.1.2.0.25873462            |    1.2 KiB | 11/24/2026   | INSTALL
+3a57ce6c-6833-5f2b-a7be-9e37b501e586 | VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260723              |    3.4 KiB | 07/23/2026   | INSTALL
+b44d9ec0-674b-5baf-ac9f-5413cfcb19d6 | VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260827              |    3.5 KiB | 08/26/2026   | INSTALL
+fbb28d55-68af-542d-934c-67b3a690fedb | VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260924              |    3.5 KiB | 09/28/2026   | INSTALL
+7696f7b3-6eef-5bdb-9ffa-eab452643205 | VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.8.0+20261021              |   10.2 KiB | 10/23/2026   | INSTALL
+5f6bb20a-843b-51eb-b17f-823f00b2a3a4 | VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.8.0+20261118              |   13.6 KiB | 11/25/2026   | INSTALL
+583e0867-72ee-5c28-a058-8cc50ec24c92 | SUPERVISOR_SERVICE_CONTOUR                     | Contour Supervisor Service                              | 1.33.7                      |   27.2 KiB | 11/24/2026   | INSTALL
+6d9261cf-af3e-557b-8faf-148cc4963993 | VCF_CONSUMPTION_CLI_PLUGINS                    | VMware VCF Consumption CLI Plugins & Database Inventory | 9.1.2.0.25898385            |   16.2 KiB | 11/24/2026   | INSTALL
+7be5ae43-86d6-51e1-91e1-899885955049 | VCF_CONSUMPTION_CLI_PLUGINS                    | VMware VCF Consumption CLI Plugins & Database Inventory | 9.1.2.0100.26004146         |   16.2 KiB | 12/15/2026   | INSTALL
+d2f52afa-32e5-5702-80f7-4ce8ff7489f4 | SUPERVISOR_SERVICE_PAIS                        | Private AI Services                                     | 3.1.0-rc                    |   27.0 KiB | 11/24/2026   | INSTALL
+6104f928-d49c-582c-b0d0-41ed589f9678 | SUPERVISOR_SERVICE_VKS                         | VMware vSphere Kubernetes Service                       | 3.7.1+v1.36                 |    6.8 KiB | 08/13/2026   | INSTALL
+5eb81d13-b43e-5866-b883-e995bee1cf5a | VCF_SERVICE_ARGOCD                             | VCF ArgoCD Service                                      | 1.2.0.25642124              |    2.4 KiB | 09/03/2026   | INSTALL
+f7b7cf94-3ead-5e48-b1a0-dd9204692028 | VCF_SERVICE_ARGOCD                             | VCF ArgoCD Service                                      | 1.3.1.25992382              |    2.9 KiB | 12/15/2026   | INSTALL
+dc927946-b3a8-5837-9c82-47677e38abec | VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.8+vmware.1-vkr.1       |   13.0 GiB | 05/12/2026   | INSTALL
+49d5aa15-667e-5879-8327-980d34b9d886 | VKR                                            | VMware vSphere Kubernetes Release                       | 1.33.14+vmware.7-fips-vkr.3 |   11.0 GiB | 11/25/2026   | INSTALL
+37fb47b2-0556-5ce5-a2a3-44c6255ec2fe | VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.13+vmware.2-vkr.3      |   11.2 GiB | 11/25/2026   | INSTALL
+1eca4a87-89c3-5c5a-b4a5-0a0e11aae4b6 | VKR                                            | VMware vSphere Kubernetes Release                       | 1.35.10+vmware.2-vkr.3      |   11.2 GiB | 11/25/2026   | INSTALL
+797abb10-1e0f-5089-a449-72c832ef24fc | VKR                                            | VMware vSphere Kubernetes Release                       | 1.36.6+vmware.2-vkr.3       |   11.2 GiB | 11/25/2026   | INSTALL
+a0cecfe0-e146-5245-8074-da5dadb183bf | VKR                                            | VMware vSphere Kubernetes Release                       | 1.37.2+vmware.3-vkr.3       |   13.7 GiB | 11/25/2026   | INSTALL
+d48d703e-a598-514b-bcda-e164ebf11e5a | VKR                                            | VMware vSphere Kubernetes Release                       | 1.33.15+vmware.6-fips-vkr.1 |   11.2 GiB | 12/22/2026   | INSTALL
+202ed8cd-ff81-5f58-987d-c0bd11387500 | VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.14+vmware.5-vkr.1      |   11.2 GiB | 12/22/2026   | INSTALL
+c411b2af-c9b3-51f8-9ab5-844cf2b5001b | VKR                                            | VMware vSphere Kubernetes Release                       | 1.35.11+vmware.7-vkr.1      |   11.2 GiB | 12/22/2026   | INSTALL
+fd92c00a-89d2-51d6-926c-842c9f669131 | VKR                                            | VMware vSphere Kubernetes Release                       | 1.36.7+vmware.7-vkr.1       |   11.2 GiB | 12/22/2026   | INSTALL
+f5eaa866-d4e5-588d-b941-633db3d16719 | VKR                                            | VMware vSphere Kubernetes Release                       | 1.37.3+vmware.7-vkr.1       |   13.8 GiB | 12/22/2026   | INSTALL
+21565168-7537-5753-b10b-218451193113 | SUPERVISOR_SERVICE_NATIVE_OBJECT_STORE         | Native Object Store                                     | 9.1.2-p0000                 |   46.9 MiB | 11/24/2026   | INSTALL
+e61cfc2a-2f2b-520e-8f26-a97e03b72809 | VCF_CONSUMPTION_CLI                            | VMware VCF Consumption CLI                              | 9.1.2.0.25885570            |  222.0 MiB | 11/24/2026   | INSTALL
+0949d6d4-a505-51ac-b4f1-41387b992031 | VCF_SERVICE_PROTECTION_AND_RECOVERY            | Protection and Recovery Service                         | 9.1.2.0.25874273            |    1.9 KiB | 11/24/2026   | INSTALL
+5a030fe8-5ffd-5918-9bff-8c722f2cb0d7 | VCF_SERVICE_METRICS_AGGREGATOR                 | Metrics Aggregator                                      | 9.1.2.0.25885554            |  679.0 B   | 11/24/2026   | INSTALL
+831b41c6-4ddf-5286-8232-949d94aeb728 | SUPERVISOR_SERVICE_CA_CLUSTERISSUER            | CA Cluster Issuer                                       | 9.1.2                       |    2.0 KiB | 11/24/2026   | INSTALL
+96583dc6-d141-5b3c-8482-102c01340434 | SUPERVISOR_SERVICE_LCI                         | VMware vSphere Supervisor LCI                           | 9.1.8                       |    3.2 KiB | 11/24/2026   | INSTALL
+f566197a-7f8d-546f-b382-5433d2fe019e | VCF_SERVICE_VKSM_AUTO_ATTACH                   | VKSM Auto-attach                                        | 9.1.2.0.25941159            |  670.0 B   | 11/24/2026   | INSTALL
+63b239e2-56e7-55b1-b19a-443b4cc20636 | DSM                                            | VMware Data Services Manager                            | 9.1.2.0.25920607            |   30.7 GiB | 11/24/2026   | INSTALL
+3e8233c9-e4eb-59b6-a2cc-1b4e55b80aad | SUPERVISOR_SERVICE_EXTDNS                      | External DNS Service                                    | 0.22.0+vmware.1-vks.1       |   16.0 KiB | 11/24/2026   | INSTALL
+be209536-25f2-5ab1-b9c4-0943c56b707c | SUPERVISOR_SERVICE_SUPERVISOR_MANAGEMENT_PROXY | Supervisor Management Proxy                             | 9.1.2                       |    8.7 KiB | 11/24/2026   | INSTALL
+afef1227-e26b-5871-b38e-e0d11a2abe15 | VCF_SERVICE_HARBOR                             | Harbor                                                  | 9.1.2.0.25941159            |   56.0 KiB | 11/24/2026   | INSTALL
+8654f50e-23ba-57e4-afd2-e90b6eabd28a | SUPERVISOR                                     | VMware vSphere Supervisor                               | 9.1.2.0.25946533            |    3.7 GiB | 11/24/2026   | INSTALL
+5e5ac2d4-a3b2-5f55-84b1-24ea555c8f40 | SUPERVISOR                                     | VMware vSphere Supervisor                               | 9.1.2.0100.26005978         |    3.7 GiB | 12/17/2026   | INSTALL
+8482592d-2357-5857-be58-9629a623f7df | VCF_SERVICE_ENCRYPTION_MANAGEMENT              | Encryption Management                                   | 9.1.2.0.25941159            |  699.0 B   | 11/24/2026   | INSTALL
+7cae72bb-4eb3-524e-96fa-1bd9032a6f22 | SUPERVISOR_SERVICE_ARGOCD                      | ArgoCD Service                                          | 1.2.0                       |   17.8 KiB | 09/03/2026   | INSTALL
+9b245693-b793-5127-b1aa-d452619f5384 | SUPERVISOR_SERVICE_ARGOCD                      | ArgoCD Service                                          | 1.3.1                       |   19.3 KiB | 12/15/2026   | INSTALL
+dc3e4f92-09d1-5ae7-81db-dd356d663953 | SUPERVISOR_SERVICE_HARBOR                      | Harbor Service                                          | 2.15.4+vmware.2-vks.1       |  119.2 KiB | 11/24/2026   | INSTALL
+ac0a0e0d-adc2-5021-bed9-838f51609418 | VCF_SERVICE_VSAN_BACKEND                       | Native Storage Service                                  | 9.1.2.0.133796              |  604.7 MiB | 11/24/2026   | INSTALL
+c5b61eb7-d0e4-521a-8174-b3c9cc6425f8 | VCF_SERVICE_NATIVE_OBJECT_STORE                | VCF Native Object Store                                 | 9.1.2.0.133796              |  732.0 B   | 11/24/2026   | INSTALL
+758bcbc2-7912-5b16-b585-b80e372e3cb2 | VKSM_EXTENSIONS                                | VMware Cloud Foundation Automation VKSM Extensions      | 9.1.2.0.25941159            |    1.4 GiB | 11/24/2026   | INSTALL
+158a2f7b-2e42-5f1b-b3b8-6b564b0956ff | SUPERVISOR_SERVICE_METRICS_AGGREGATOR          | Metrics Aggregator                                      | 9.1.2                       |    3.7 KiB | 11/24/2026   | INSTALL
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+47 elements
+* Note: Size does not include the sizes of component OCI images.                                                                                                                                       
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Validating available free space.
+Required disk space: 175330.6, available disk space : 881636.9
+Successfully validated available free space.
+Starting binaries download.
+Starting OCI image download using imgpkg.
+Artifacts Download Summary:
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Component                                      | Component Full Name                                     | Version                     | Type    | OCI Image Count | Status 
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+VCF_SERVICE_DATA_SERVICES                      | Data Services                                           | 9.1.2.0.25920607            | INSTALL | 1               | FAILED 
+VCF_SERVICE_CONFIGURATION                      | Configuration Service                                   | 9.1.2.0.25873462            | INSTALL | 1               | FAILED 
+VCF_SERVICE_SECRET_STORE                       | Secret Store                                            | 9.1.2.0.25893141            | INSTALL | 1               | FAILED 
+VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260827              | INSTALL | 1               | FAILED 
+VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260723              | INSTALL | 1               | FAILED 
+VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.7.0+20260924              | INSTALL | 1               | FAILED 
+VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.8.0+20261021              | INSTALL | 28              | FAILED 
+VKS_STANDARD_PACKAGES                          | VKS Add-ons                                             | 3.8.0+20261118              | INSTALL | 42              | FAILED 
+SUPERVISOR_SERVICE_CONTOUR                     | Contour Supervisor Service                              | 1.33.7                      | INSTALL | 1               | FAILED 
+VCF_CONSUMPTION_CLI_PLUGINS                    | VMware VCF Consumption CLI Plugins & Database Inventory | 9.1.2.0.25898385            | INSTALL | 111             | FAILED 
+VCF_CONSUMPTION_CLI_PLUGINS                    | VMware VCF Consumption CLI Plugins & Database Inventory | 9.1.2.0100.26004146         | INSTALL | 111             | FAILED 
+SUPERVISOR_SERVICE_VKS                         | VMware vSphere Kubernetes Service                       | 3.7.1+v1.36                 | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_PAIS                        | Private AI Services                                     | 3.1.0-rc                    | INSTALL | 1               | SUCCESS
+VCF_SERVICE_ARGOCD                             | VCF ArgoCD Service                                      | 1.2.0.25642124              | INSTALL | 1               | FAILED 
+VCF_SERVICE_ARGOCD                             | VCF ArgoCD Service                                      | 1.3.1.25992382              | INSTALL | 1               | FAILED 
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.13+vmware.2-vkr.3      | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.33.14+vmware.7-fips-vkr.3 | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.8+vmware.1-vkr.1       | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.36.6+vmware.2-vkr.3       | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.35.10+vmware.2-vkr.3      | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.37.2+vmware.3-vkr.3       | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.34.14+vmware.5-vkr.1      | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.33.15+vmware.6-fips-vkr.1 | INSTALL | 0               | SUCCESS
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.35.11+vmware.7-vkr.1      | INSTALL | 0               | SUCCESS
+VCF_CONSUMPTION_CLI                            | VMware VCF Consumption CLI                              | 9.1.2.0.25885570            | INSTALL | 0               | SUCCESS
+VCF_SERVICE_PROTECTION_AND_RECOVERY            | Protection and Recovery Service                         | 9.1.2.0.25874273            | INSTALL | 1               | FAILED 
+VCF_SERVICE_METRICS_AGGREGATOR                 | Metrics Aggregator                                      | 9.1.2.0.25885554            | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_CA_CLUSTERISSUER            | CA Cluster Issuer                                       | 9.1.2                       | INSTALL | 1               | FAILED 
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.36.7+vmware.7-vkr.1       | INSTALL | 0               | SUCCESS
+VCF_SERVICE_VKSM_AUTO_ATTACH                   | VKSM Auto-attach                                        | 9.1.2.0.25941159            | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_EXTDNS                      | External DNS Service                                    | 0.22.0+vmware.1-vks.1       | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_SUPERVISOR_MANAGEMENT_PROXY | Supervisor Management Proxy                             | 9.1.2                       | INSTALL | 1               | FAILED 
+VCF_SERVICE_HARBOR                             | Harbor                                                  | 9.1.2.0.25941159            | INSTALL | 1               | FAILED 
+VKR                                            | VMware vSphere Kubernetes Release                       | 1.37.3+vmware.7-vkr.1       | INSTALL | 0               | SUCCESS
+VCF_SERVICE_ENCRYPTION_MANAGEMENT              | Encryption Management                                   | 9.1.2.0.25941159            | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_ARGOCD                      | ArgoCD Service                                          | 1.2.0                       | INSTALL | 1               | FAILED 
+SUPERVISOR                                     | VMware vSphere Supervisor                               | 9.1.2.0.25946533            | INSTALL | 0               | SUCCESS
+SUPERVISOR_SERVICE_ARGOCD                      | ArgoCD Service                                          | 1.3.1                       | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_HARBOR                      | Harbor Service                                          | 2.15.4+vmware.2-vks.1       | INSTALL | 1               | FAILED 
+VCF_SERVICE_NATIVE_OBJECT_STORE                | VCF Native Object Store                                 | 9.1.2.0.133796              | INSTALL | 1               | FAILED 
+VCF_SERVICE_VSAN_BACKEND                       | Native Storage Service                                  | 9.1.2.0.133796              | INSTALL | 0               | SUCCESS
+SUPERVISOR_SERVICE_METRICS_AGGREGATOR          | Metrics Aggregator                                      | 9.1.2                       | INSTALL | 1               | FAILED 
+SUPERVISOR                                     | VMware vSphere Supervisor                               | 9.1.2.0100.26005978         | INSTALL | 0               | SUCCESS
+VKSM_EXTENSIONS                                | VMware Cloud Foundation Automation VKSM Extensions      | 9.1.2.0.25941159            | INSTALL | 1               | FAILED 
+SUPERVISOR_SERVICE_NATIVE_OBJECT_STORE         | Native Object Store                                     | 9.1.2-p0000                 | INSTALL | 0               | FAILED 
+SUPERVISOR_SERVICE_LCI                         | VMware vSphere Supervisor LCI                           | 9.1.8                       | INSTALL | 0               | FAILED 
+DSM                                            | VMware Data Services Manager                            | 9.1.2.0.25920607            | INSTALL | 0               | FAILED 
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0 CANCELLED | 16 SUCCESS | 31 FAILED | 0 ALREADY_DOWNLOADED                                                                                                                 
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+[SUPERVISOR_SERVICE_PAIS]: Successfully downloaded image vcf.packages.broadcom.com/supervisor-service-pais/ga/3.1.0-rc_20261102082519-4b413412/pais:3.1.0-rc_20261102082519-4b413412 to /var/www/vcf-depot/PROD/COMP/SUPERVISOR_SERVICE_PAIS/pais-oci-metadata-3.1.0-rc_20261102082519-4b413412-images/supervisor-service-pais-ga-3.1.0-rc_20261102082519-4b413412-pais-3.1.0-rc_20261102082519-4b413412.tar
+[VCF_SERVICE_DATA_SERVICES]: Failed to pull image vcf.packages.broadcom.com/vcf-service-data-services/ga/9.1.2.0/data-services:9.1.2.0.25920607 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-data-services/ga/9.1.2.0/data-services:9.1.2.0.25920607. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-data-services/ga/9.1.2.0/data-services:9.1.2.0.25920607 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-data-services/ga/9.1.2.0/data-services/manifests/9.1.2.0.25920607:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-data-services/ga/9.1.2.0/data-services]
+
+[VCF_SERVICE_CONFIGURATION]: Failed to pull image vcf.packages.broadcom.com/vcf-service-configuration/ga/9.1.2.0/configuration:9.1.2.0.25873462 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-configuration/ga/9.1.2.0/configuration:9.1.2.0.25873462. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-configuration/ga/9.1.2.0/configuration:9.1.2.0.25873462 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-configuration/ga/9.1.2.0/configuration/manifests/9.1.2.0.25873462:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-configuration/ga/9.1.2.0/configuration]
+
+[VCF_SERVICE_SECRET_STORE]: Failed to pull image vcf.packages.broadcom.com/vcf-service-secret-store/ga/9.1.2.0/secret-store-service:9.1.2.0.25893141 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-secret-store/ga/9.1.2.0/secret-store-service:9.1.2.0.25893141. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-secret-store/ga/9.1.2.0/secret-store-service:9.1.2.0.25893141 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-secret-store/ga/9.1.2.0/secret-store-service/manifests/9.1.2.0.25893141:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-secret-store/ga/9.1.2.0/secret-store-service]
+
+[VKS_STANDARD_PACKAGES]: Failed to pull image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260723/vks-addons:3.7.0-20260723 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260723/vks-addons:3.7.0-20260723. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260723/vks-addons:3.7.0-20260723 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vks-standard-packages/ga/3.7.0-20260723/vks-addons/manifests/3.7.0-20260723:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vks-standard-packages/ga/3.7.0-20260723/vks-addons]
+
+[VKS_STANDARD_PACKAGES]: Failed to pull image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260924/vks-addons:3.7.0-20260924 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260924/vks-addons:3.7.0-20260924. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260924/vks-addons:3.7.0-20260924 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vks-standard-packages/ga/3.7.0-20260924/vks-addons/manifests/3.7.0-20260924:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vks-standard-packages/ga/3.7.0-20260924/vks-addons]
+
+[VKS_STANDARD_PACKAGES]: Failed to pull image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260827/vks-addons:3.7.0-20260827 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260827/vks-addons:3.7.0-20260827. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vks-standard-packages/ga/3.7.0-20260827/vks-addons:3.7.0-20260827 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vks-standard-packages/ga/3.7.0-20260827/vks-addons/manifests/3.7.0-20260827:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vks-standard-packages/ga/3.7.0-20260827/vks-addons]
+
+[VKS_STANDARD_PACKAGES]: Failed to pull 28 images (max 3 retries). Cause: Failed to retrieve digest for OCI image vcf.packages.broadcom.com/vks-standard-packages/ga/3.8.0-20261021/vks-addons-helm/containers/external-secrets/external-secrets:v2.11.0_vmware.1. Exit code: 1. Output: 
+[VKS_STANDARD_PACKAGES]: Failed to pull 42 images (max 3 retries). Cause: Failed to retrieve digest for OCI image vcf.packages.broadcom.com/vks-standard-packages/ga/3.8.0-20261118/vks-addons-helm/containers/agentgateway/agentgateway:v1.3.1-789. Exit code: 1. Output: 
+[SUPERVISOR_SERVICE_CONTOUR]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-contour/ga/1.33.7/contour:v1.33.7_vmware.1-vks.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-contour/ga/1.33.7/contour:v1.33.7_vmware.1-vks.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-contour/ga/1.33.7/contour:v1.33.7_vmware.1-vks.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-contour/ga/1.33.7/contour/manifests/v1.33.7_vmware.1-vks.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-contour/ga/1.33.7/contour]
+
+[VCF_CONSUMPTION_CLI_PLUGINS]: Failed to pull 111 images (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0/plugin-inventory:v9.1.2.0. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0/plugin-inventory:v9.1.2.0 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0/plugin-inventory/manifests/v9.1.2.0:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0/plugin-inventory]
+
+[VCF_CONSUMPTION_CLI_PLUGINS]: Failed to pull 111 images (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0100/plugin-inventory:v9.1.2.0100. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0100/plugin-inventory:v9.1.2.0100 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0100/plugin-inventory/manifests/v9.1.2.0100:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-cli-plugins/ga/plugin-inventory/v9-rel/releases/v9.1.2.0100/plugin-inventory]
+
+[SUPERVISOR_SERVICE_VKS]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-vks/ga/3.7.1/vsphere-kubernetes-service:3.7.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-vks/ga/3.7.1/vsphere-kubernetes-service:3.7.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-vks/ga/3.7.1/vsphere-kubernetes-service:3.7.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-vks/ga/3.7.1/vsphere-kubernetes-service/manifests/3.7.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-vks/ga/3.7.1/vsphere-kubernetes-service]
+
+[VCF_SERVICE_ARGOCD]: Failed to pull image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd:1.2.0.25642124 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd:1.2.0.25642124. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd:1.2.0.25642124 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-argocd/ga/1.2.0/argocd/manifests/1.2.0.25642124:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-argocd/ga/1.2.0/argocd]
+
+[VCF_SERVICE_ARGOCD]: Failed to pull image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd:1.3.1.25992382 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd:1.3.1.25992382. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd:1.3.1.25992382 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-argocd/ga/1.3.1/argocd/manifests/1.3.1.25992382:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-argocd/ga/1.3.1/argocd]
+
+[VCF_SERVICE_PROTECTION_AND_RECOVERY]: Failed to pull image vcf.packages.broadcom.com/vcf-service-protection-and-recovery/ga/9.1.2.0/vcf-dr-operator:9.1.2.0.25874273 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-protection-and-recovery/ga/9.1.2.0/vcf-dr-operator:9.1.2.0.25874273. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-protection-and-recovery/ga/9.1.2.0/vcf-dr-operator:9.1.2.0.25874273 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-protection-and-recovery/ga/9.1.2.0/vcf-dr-operator/manifests/9.1.2.0.25874273:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-protection-and-recovery/ga/9.1.2.0/vcf-dr-operator]
+
+[VCF_SERVICE_METRICS_AGGREGATOR]: Failed to pull image vcf.packages.broadcom.com/vcf-service-metrics-aggregator/ga/9.1.2.0/metrics-aggregator:9.1.2.0.25885554 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-metrics-aggregator/ga/9.1.2.0/metrics-aggregator:9.1.2.0.25885554. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-metrics-aggregator/ga/9.1.2.0/metrics-aggregator:9.1.2.0.25885554 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-metrics-aggregator/ga/9.1.2.0/metrics-aggregator/manifests/9.1.2.0.25885554:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-metrics-aggregator/ga/9.1.2.0/metrics-aggregator]
+
+[SUPERVISOR_SERVICE_CA_CLUSTERISSUER]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-ca-clusterissuer/ga/9.1.2/ca-clusterissuer-bundle:v9.1.2 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-ca-clusterissuer/ga/9.1.2/ca-clusterissuer-bundle:v9.1.2. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-ca-clusterissuer/ga/9.1.2/ca-clusterissuer-bundle:v9.1.2 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-ca-clusterissuer/ga/9.1.2/ca-clusterissuer-bundle/manifests/v9.1.2:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-ca-clusterissuer/ga/9.1.2/ca-clusterissuer-bundle]
+
+[VCF_SERVICE_VKSM_AUTO_ATTACH]: Failed to pull image vcf.packages.broadcom.com/vcf-service-vksm-auto-attach/ga/9.1.2.0/vksm-auto-attach:9.1.2.0.25941159 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-vksm-auto-attach/ga/9.1.2.0/vksm-auto-attach:9.1.2.0.25941159. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-vksm-auto-attach/ga/9.1.2.0/vksm-auto-attach:9.1.2.0.25941159 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-vksm-auto-attach/ga/9.1.2.0/vksm-auto-attach/manifests/9.1.2.0.25941159:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-vksm-auto-attach/ga/9.1.2.0/vksm-auto-attach]
+
+[SUPERVISOR_SERVICE_EXTDNS]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-extdns/ga/0.22.0/external-dns:v0.22.0_vmware.1-vks.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-extdns/ga/0.22.0/external-dns:v0.22.0_vmware.1-vks.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-extdns/ga/0.22.0/external-dns:v0.22.0_vmware.1-vks.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-extdns/ga/0.22.0/external-dns/manifests/v0.22.0_vmware.1-vks.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-extdns/ga/0.22.0/external-dns]
+
+[SUPERVISOR_SERVICE_SUPERVISOR_MANAGEMENT_PROXY]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-supervisor-management-proxy/ga/9.1.2/supervisor-management-proxy-bundle:9.1.2 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-supervisor-management-proxy/ga/9.1.2/supervisor-management-proxy-bundle:9.1.2. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-supervisor-management-proxy/ga/9.1.2/supervisor-management-proxy-bundle:9.1.2 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-supervisor-management-proxy/ga/9.1.2/supervisor-management-proxy-bundle/manifests/9.1.2:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-supervisor-management-proxy/ga/9.1.2/supervisor-management-proxy-bundle]
+
+[VCF_SERVICE_HARBOR]: Failed to pull image vcf.packages.broadcom.com/vcf-service-harbor/ga/9.1.2.0/harbor:9.1.2.0.25941159 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-harbor/ga/9.1.2.0/harbor:9.1.2.0.25941159. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-harbor/ga/9.1.2.0/harbor:9.1.2.0.25941159 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-harbor/ga/9.1.2.0/harbor/manifests/9.1.2.0.25941159:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-harbor/ga/9.1.2.0/harbor]
+
+[VCF_SERVICE_ENCRYPTION_MANAGEMENT]: Failed to pull image vcf.packages.broadcom.com/vcf-service-encryption-management/ga/9.1.2.0/encryption-management:9.1.2.0.25941159 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-encryption-management/ga/9.1.2.0/encryption-management:9.1.2.0.25941159. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-encryption-management/ga/9.1.2.0/encryption-management:9.1.2.0.25941159 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-encryption-management/ga/9.1.2.0/encryption-management/manifests/9.1.2.0.25941159:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-encryption-management/ga/9.1.2.0/encryption-management]
+
+[SUPERVISOR_SERVICE_ARGOCD]: Failed to pull image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd-service:v1.2.0_vmware.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd-service:v1.2.0_vmware.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-argocd/ga/1.2.0/argocd-service:v1.2.0_vmware.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-argocd/ga/1.2.0/argocd-service/manifests/v1.2.0_vmware.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-argocd/ga/1.2.0/argocd-service]
+
+[SUPERVISOR_SERVICE_ARGOCD]: Failed to pull image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd-service:v1.3.1_vmware.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd-service:v1.3.1_vmware.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-argocd/ga/1.3.1/argocd-service:v1.3.1_vmware.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-argocd/ga/1.3.1/argocd-service/manifests/v1.3.1_vmware.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-argocd/ga/1.3.1/argocd-service]
+
+[SUPERVISOR_SERVICE_HARBOR]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-harbor/ga/2.15.4/harbor:v2.15.4_vmware.2-vks.1 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-harbor/ga/2.15.4/harbor:v2.15.4_vmware.2-vks.1. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-harbor/ga/2.15.4/harbor:v2.15.4_vmware.2-vks.1 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-harbor/ga/2.15.4/harbor/manifests/v2.15.4_vmware.2-vks.1:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-harbor/ga/2.15.4/harbor]
+
+[VCF_SERVICE_NATIVE_OBJECT_STORE]: Failed to pull image vcf.packages.broadcom.com/vcf-service-native-object-store/ga/9.1.2.0/native-object-store-service:9.1.2.0.133796 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vcf-service-native-object-store/ga/9.1.2.0/native-object-store-service:9.1.2.0.133796. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vcf-service-native-object-store/ga/9.1.2.0/native-object-store-service:9.1.2.0.133796 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vcf-service-native-object-store/ga/9.1.2.0/native-object-store-service/manifests/9.1.2.0.133796:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vcf-service-native-object-store/ga/9.1.2.0/native-object-store-service]
+
+[VKSM_EXTENSIONS]: Failed to pull image vcf.packages.broadcom.com/vksm-extensions/ga/9.1.2-0-25941159/vks-agent/repo:9.1.2-0-25941159 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/vksm-extensions/ga/9.1.2-0-25941159/vks-agent/repo:9.1.2-0-25941159. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/vksm-extensions/ga/9.1.2-0-25941159/vks-agent/repo:9.1.2-0-25941159 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/vksm-extensions/ga/9.1.2-0-25941159/vks-agent/repo/manifests/9.1.2-0-25941159:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:vksm-extensions/ga/9.1.2-0-25941159/vks-agent/repo]
+
+[SUPERVISOR_SERVICE_METRICS_AGGREGATOR]: Failed to pull image vcf.packages.broadcom.com/supervisor-service-metrics-aggregator/ga/9.1.2/metrics-aggregator-bundle:9.1.2 (max 3 retries). Cause: Failed to retrieve bundle SHA for Carvel bundle image vcf.packages.broadcom.com/supervisor-service-metrics-aggregator/ga/9.1.2/metrics-aggregator-bundle:9.1.2. Exit code: 1. Output: imgpkg: Error: Unable to check if vcf.packages.broadcom.com/supervisor-service-metrics-aggregator/ga/9.1.2/metrics-aggregator-bundle:9.1.2 is a bundle:
+  Fetching image:
+    GET https://vcf.packages.broadcom.com/v2/supervisor-service-metrics-aggregator/ga/9.1.2/metrics-aggregator-bundle/manifests/9.1.2:
+      MANIFEST_UNKNOWN:
+        The named manifest is not known to the registry.; map[manifest:supervisor-service-metrics-aggregator/ga/9.1.2/metrics-aggregator-bundle]
+
+ERROR: Binaries 3 out of 47 failed to download.
+REMEDY: Please check the network connection, proxy settings, depot credentials and try again. See the log file for the specific failure cause and remedy of the first failed binary.
+ERROR: OCI images 316 out of 317 failed to download.
+REMEDY: Please check the registry connectivity, image reference, and registry credentials. Check the log file for details.
+
+Log file: /home/ubuntu/VCF-Download/log/vdt.log
